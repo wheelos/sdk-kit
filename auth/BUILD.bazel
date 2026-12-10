@@ -14,11 +14,13 @@ cc_library(
 cc_library(
     name = "vehicle_auth_sdk",
     srcs = [
+        "trace_reporter.cc",
         "auth_client.cc",
         "auth_config.cc",
         "http_client.cc",
     ],
     hdrs = [
+        "include/vehicle_edge/trace_reporter.h",
         "include/vehicle_edge/auth_client.h",
         "include/vehicle_edge/auth_config.h",
         "include/vehicle_edge/http_client.h",

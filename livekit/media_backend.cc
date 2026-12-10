@@ -14,6 +14,8 @@
 
 #include "vehicle_edge/media_backend.h"
 
+#include <livekit/encoded_video_source.h>
+#include <livekit/livekit.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/prctl.h>
@@ -31,12 +33,10 @@
 #include <string>
 #include <vector>
 
-#include <livekit/encoded_video_source.h>
-#include <livekit/livekit.h>
-
 #include "vehicle_edge/auth_client.h"
 #include "vehicle_edge/corridor_packet.h"
 #include "vehicle_edge/encoded_video.h"
+#include "vehicle_edge/trace_reporter.h"
 
 namespace vehicle_edge {
 namespace {
@@ -227,8 +227,9 @@ struct SDKLifetime {
 struct ControlDelegate : livekit::RoomDelegate {
   bool enabled = false;
   std::atomic<bool> failed{false};
-  explicit ControlDelegate(const vehicle_edge::MediaWorkerConfig &config)
-      : enabled(config.control_mode == "cyber") {}
+  const std::string vehicle;
+  explicit ControlDelegate(const vehicle_edge::MediaWorkerConfig& config)
+      : enabled(config.control_mode == "cyber"), vehicle(config.vehicle_id) {}
   void onUserPacketReceived(
       livekit::Room &, const livekit::UserDataPacketEvent &event) override {
     if (!enabled || event.topic != "vehicle.control.v2" ||
@@ -249,6 +250,26 @@ struct ControlDelegate : livekit::RoomDelegate {
         send(3, body.data(), body.size(), MSG_DONTWAIT | MSG_NOSIGNAL) !=
             static_cast<ssize_t>(body.size()))
       failed = true;
+    if (vehicle_edge::TraceReporter::Active()) {
+      try {
+        const auto wire =
+            vehicle_edge::ParseHTTPJSON(packet["body"].asString());
+        if (!wire["session_id"].isString() || !wire["sequence"].isInt64() ||
+            event.participant->identity() !=
+                "control-" + wire["session_id"].asString())
+          return;
+        Json::Value receipt;
+        for (const auto* key :
+             {"session_id", "revision", "receiver_instance_id"})
+          receipt[key] = wire[key];
+        vehicle_edge::TraceReporter::Control(
+            vehicle, "command.received", receipt,
+            packet["received_ns"].asInt64() / 1000000.0,
+            wire["sequence"].asInt64());
+      } catch (...) {
+        // The supervisor independently validates the complete command.
+      }
+    }
   }
 };
 
@@ -425,9 +446,10 @@ std::vector<std::uint8_t> StripePattern(int view) {
   return pixels;
 }
 
-void SimulationFrame(livekit::VideoSource *source, std::uint64_t sequence,
-                     int view, const std::vector<std::uint8_t> &pattern,
-                     const BenchClockSample &sample) {
+void SimulationFrame(const std::string& vehicle, livekit::VideoSource* source,
+                     std::uint64_t sequence, int view,
+                     const std::vector<std::uint8_t>& pattern,
+                     const BenchClockSample& sample) {
   constexpr int width = generated_width;
   constexpr int height = generated_height;
   const auto generated = std::chrono::steady_clock::now();
@@ -440,7 +462,25 @@ void SimulationFrame(livekit::VideoSource *source, std::uint64_t sequence,
                 pattern.data() + (y * generated_stride + shift) * 4, width * 4);
   }
   StampGeneratedFrame(pixels, width, view, sample, generated);
-  source->captureFrame(frame);
+  if (vehicle_edge::TraceReporter::Active()) {
+    const char* camera = view < 0    ? "front"
+                         : view == 0 ? "left"
+                         : view == 1 ? "center"
+                                     : "right";
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                        generated.time_since_epoch())
+                        .count();
+    livekit::VideoCaptureOptions opts;
+    opts.metadata.emplace();
+    opts.metadata->user_timestamp_us = us;
+    vehicle_edge::TraceReporter::Frame(vehicle, "frame.capture", camera, us, us,
+                                       "vehicle_monotonic");
+    source->captureFrame(frame, opts);
+    vehicle_edge::TraceReporter::Frame(vehicle, "frame.published", camera, us,
+                                       us, "vehicle_monotonic");
+  } else {
+    source->captureFrame(frame);
+  }
 }
 
 }  // namespace
@@ -473,6 +513,7 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
   if (!Authorized(update)) return 0;
   // SDK diagnostics are suppressed: upstream transport errors may contain URLs.
   SDKLifetime sdk;
+  vehicle_edge::TraceReporter trace(config, "sdk");
   {
     ControlDelegate control(config);
     livekit::Room room;
@@ -545,6 +586,8 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
         options.source = livekit::TrackSource::SOURCE_CAMERA;
         options.simulcast = false;
         options.video_encoding = livekit::VideoEncodingOptions{1500000, 30.0};
+        options.frame_metadata_features.emplace();
+        options.frame_metadata_features->user_timestamp = true;
         participant->publishTrack(track, options);
         patterns.push_back(
             StripePattern(three ? static_cast<int>(patterns.size()) : -1));
@@ -629,6 +672,9 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
           participant->publishData(
               std::vector<std::uint8_t>(body.begin(), body.end()), true, {},
               "vehicle.control.feedback.v2");
+          if (TraceReporter::Active())
+            TraceReporter::Control(config.vehicle_id, "feedback.sent",
+                                   update.control_feedback);
           last_control_feedback = body;
           next_control = now + std::chrono::milliseconds(50);
         }
@@ -753,7 +799,17 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
             }
           }
           input_frame.data = std::move(frame->data);
-          if (!encoded_sources[cam]->captureFrame(input_frame)) {
+          if (encoded_sources[cam]->captureFrame(input_frame)) {
+            if (TraceReporter::Active()) {
+              const char* camera = !three     ? "front"
+                                   : cam == 0 ? "left"
+                                   : cam == 1 ? "center"
+                                              : "right";
+              TraceReporter::Frame(config.vehicle_id, "frame.published", camera,
+                                   frame->capture_time_us,
+                                   frame->capture_monotonic_us);
+            }
+          } else {
             waiting_keyframe[cam] = true;
             feedback.keyframe_requested = true;
             feedback.camera_mask |= (1u << cam);
@@ -764,7 +820,7 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
         for (std::size_t view = 0; view < sources.size(); ++view) {
           Drain(&update);
           if (!Authorized(update)) break;
-          SimulationFrame(sources[view].get(), sequence,
+          SimulationFrame(config.vehicle_id, sources[view].get(), sequence,
                           three ? static_cast<int>(view) : -1, patterns[view],
                           clock_sample);
         }
