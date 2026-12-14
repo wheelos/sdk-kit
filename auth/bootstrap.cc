@@ -947,8 +947,6 @@ Json::Value DefaultRuntimeConfiguration(const std::string& credentials_file,
   runtime["camera_capture_config"] = "/etc/teleop/cameras.json";
   runtime["control_mode"] = "disabled";
   runtime["control_channel"] = "/apollo/teleop/control";
-  runtime["control_longitudinal_mode"] = "speed";
-  runtime["max_remote_speed_mps"] = 5.0;
   runtime["task_mode"] = "disabled";
   runtime["data_store_path"] = "/var/lib/teleop/data/data.sqlite3";
   for (const auto* field : {
@@ -1025,7 +1023,6 @@ Json::Value MergeRuntimeDefaults(const Json::Value& existing,
   defaults["media_worker_path"] = Json::Value();
   defaults["camera_source"] = Json::Value();
   defaults["camera_layout"] = "single";
-  defaults["control_longitudinal_mode"] = "throttle";
   for (const auto& name : defaults.getMemberNames()) {
     if (!runtime.isMember(name)) runtime[name] = defaults[name];
   }

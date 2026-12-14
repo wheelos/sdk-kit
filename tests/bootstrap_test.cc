@@ -584,7 +584,7 @@ void InstallLostResponsesAndRecovery() {
     Require(device == e::DefaultRuntimeConfiguration(
                           f.CredentialReference(),
                           e::ParseBootstrapConfig(f.config)) &&
-                device.size() == 26,
+                device.size() == 24,
             "validated install did not create complete separated defaults");
     auto auth = f.storage.Read(f.directory + "/credentials.json");
     Require(auth == staged && !f.State().isMember("pending_credentials"),
@@ -1040,14 +1040,14 @@ void AutomaticDirectoriesAndSeparatedConfiguration() {
     for (const auto& name : original_runtime.getMemberNames())
       Require(runtime[name] == original_runtime[name],
               "default backfill changed an existing field");
-    Require(runtime.size() == 26 &&
+    Require(runtime.size() == 24 &&
                 runtime["vehicle_status_channel"] ==
                     "/apollo/guardian/vehicle_status" &&
                 runtime["task_mode"] == "disabled" &&
                 runtime["camera_layout"] == "single" &&
                 runtime["camera_source"].isNull() &&
-                runtime["control_longitudinal_mode"] == "throttle" &&
-                runtime["max_remote_speed_mps"].asDouble() == 5.0 &&
+                !runtime.isMember("control_longitudinal_mode") &&
+                !runtime.isMember("max_remote_speed_mps") &&
                 runtime["data_store_path"] ==
                     "/var/lib/teleop/data/data.sqlite3",
             "existing runtime did not receive missing defaults");
@@ -1095,13 +1095,13 @@ void RuntimeMediaDefaults() {
               defaults["camera_layout"] == "three" &&
               defaults["camera_source"] == "h264_annexb" &&
               defaults["control_mode"] == "disabled" &&
-              defaults["control_longitudinal_mode"] == "speed" &&
-              defaults["max_remote_speed_mps"].asDouble() == 5.0 &&
+              !defaults.isMember("control_longitudinal_mode") &&
+              !defaults.isMember("max_remote_speed_mps") &&
               defaults["livekit_url"] == "ws://127.0.0.1:9999" &&
               defaults["media_worker_path"] ==
                   "/apollo/bazel-bin/external/wheelos_sdk_kit~/livekit/"
                   "vehicle_media_worker",
-          "new enrollment did not generate the media and speed defaults");
+          "new enrollment did not generate the expected runtime defaults");
 
   auto bootstrap_config = f.config;
   bootstrap_config.removeMember("allow_insecure_localhost");
@@ -1131,9 +1131,17 @@ void RuntimeMediaDefaults() {
               backfilled["camera_source"].isNull() &&
               backfilled["livekit_url"].isNull() &&
               backfilled["media_worker_path"].isNull() &&
-              backfilled["control_longitudinal_mode"] == "throttle" &&
-              backfilled["max_remote_speed_mps"].asDouble() == 5.0,
+              !backfilled.isMember("control_longitudinal_mode") &&
+              !backfilled.isMember("max_remote_speed_mps"),
           "default backfill changed the behavior of a legacy runtime");
+
+  existing["control_longitudinal_mode"] = "throttle";
+  existing["max_remote_speed_mps"] = 3.5;
+  const auto legacy =
+      e::MergeRuntimeDefaults(existing, credentials, override_config);
+  Require(legacy["control_longitudinal_mode"] == "throttle" &&
+              legacy["max_remote_speed_mps"].asDouble() == 3.5,
+          "backfill overwrote legacy control settings");
 }
 
 void RuntimeDataDirectoryPreparation() {

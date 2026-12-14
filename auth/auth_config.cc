@@ -67,6 +67,7 @@ const std::unordered_set<std::string> &KnownConfigFields() {
       "camera_capture_config",
       "control_mode",
       "control_channel",
+      // Retain compatibility with older device files. Teleop ignores these keys.
       "control_longitudinal_mode",
       "max_remote_speed_mps",
       "camera_track",
