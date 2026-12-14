@@ -938,6 +938,7 @@ Json::Value DefaultRuntimeConfiguration(const std::string& credentials_file,
   runtime["chassis_channel"] = "/apollo/canbus/chassis";
   runtime["vehicle_status_channel"] = "/apollo/guardian/vehicle_status";
   runtime["localization_channel"] = "/apollo/localization/pose";
+  runtime["system_status_channel"] = "/apollo/monitor/system_status";
   runtime["media_enabled"] = true;
   runtime["livekit_url"] = bootstrap_config["livekit_url"];
   runtime["media_worker_path"] = bootstrap_config["media_worker_path"];
@@ -945,12 +946,11 @@ Json::Value DefaultRuntimeConfiguration(const std::string& credentials_file,
   runtime["camera_track"] = "camera0";
   runtime["camera_layout"] = "three";
   runtime["camera_capture_config"] = "/etc/teleop/cameras.json";
-  runtime["control_mode"] = "disabled";
+  runtime["control_mode"] = "cyber";
   runtime["control_channel"] = "/apollo/teleop/control";
   runtime["task_mode"] = "disabled";
   runtime["data_store_path"] = "/var/lib/teleop/data/data.sqlite3";
   for (const auto* field : {
-           "system_status_channel",
            "mission_runtime_channel", "mission_result_channel",
            "mission_request_channel", "map_id", "vehicle_model",
            "software_version"})
@@ -968,7 +968,7 @@ Json::Value DefaultCameraCaptureConfiguration() {
   config["fps"] = 30;
   config["output_width"] = 1280;
   config["output_height"] = 720;
-  config["bitrate_bps"] = 2000000;
+  config["bitrate_bps"] = 500000;
   config["keyframe_interval"] = 30;
   return config;
 }
@@ -1019,6 +1019,7 @@ Json::Value MergeRuntimeDefaults(const Json::Value& existing,
 
   // Retain the effective settings of existing files that predate these keys.
   defaults["media_enabled"] = false;
+  defaults["control_mode"] = "disabled";
   defaults["livekit_url"] = Json::Value();
   defaults["media_worker_path"] = Json::Value();
   defaults["camera_source"] = Json::Value();

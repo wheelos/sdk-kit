@@ -1094,7 +1094,9 @@ void RuntimeMediaDefaults() {
   Require(defaults["media_enabled"].asBool() &&
               defaults["camera_layout"] == "three" &&
               defaults["camera_source"] == "h264_annexb" &&
-              defaults["control_mode"] == "disabled" &&
+              defaults["control_mode"] == "cyber" &&
+              defaults["system_status_channel"] ==
+                  "/apollo/monitor/system_status" &&
               !defaults.isMember("control_longitudinal_mode") &&
               !defaults.isMember("max_remote_speed_mps") &&
               defaults["livekit_url"] == "ws://127.0.0.1:9999" &&
@@ -1127,6 +1129,9 @@ void RuntimeMediaDefaults() {
   const auto backfilled =
       e::MergeRuntimeDefaults(existing, credentials, override_config);
   Require(!backfilled["media_enabled"].asBool() &&
+              backfilled["control_mode"] == "disabled" &&
+              backfilled["system_status_channel"] ==
+                  "/apollo/monitor/system_status" &&
               backfilled["camera_layout"] == "single" &&
               backfilled["camera_source"].isNull() &&
               backfilled["livekit_url"].isNull() &&
@@ -1135,11 +1140,16 @@ void RuntimeMediaDefaults() {
               !backfilled.isMember("max_remote_speed_mps"),
           "default backfill changed the behavior of a legacy runtime");
 
+  existing["control_mode"] = "disabled";
+  existing["system_status_channel"] = Json::Value();
   existing["control_longitudinal_mode"] = "throttle";
   existing["max_remote_speed_mps"] = 3.5;
   const auto legacy =
       e::MergeRuntimeDefaults(existing, credentials, override_config);
-  Require(legacy["control_longitudinal_mode"] == "throttle" &&
+  Require(legacy["control_mode"] == "disabled" &&
+              legacy.isMember("system_status_channel") &&
+              legacy["system_status_channel"].isNull() &&
+              legacy["control_longitudinal_mode"] == "throttle" &&
               legacy["max_remote_speed_mps"].asDouble() == 3.5,
           "backfill overwrote legacy control settings");
 }
@@ -1260,7 +1270,7 @@ void CameraConfigurationPreparation() {
     "devices": ["/dev/video0", "/dev/video1", "/dev/video2"],
     "width": 1920, "height": 1080, "fps": 30,
     "output_width": 1280, "output_height": 720,
-    "bitrate_bps": 2000000, "keyframe_interval": 30
+    "bitrate_bps": 500000, "keyframe_interval": 30
   })");
   Require(e::DefaultCameraCaptureConfiguration() == expected,
           "camera defaults differ from the deployment profile");
@@ -1296,6 +1306,7 @@ void CameraConfigurationPreparation() {
   auto customized = expected;
   customized["devices"][0] = "/dev/video7";
   customized["fps"] = 15;
+  customized["bitrate_bps"] = 750000;
   f.storage.Write(path.string(), customized);
   Require(lstat(path.c_str(), &info) == 0, "cannot inspect camera file");
   const auto inode = info.st_ino;

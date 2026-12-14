@@ -87,7 +87,7 @@ void CameraPublicationSettings() {
   auto camera = vehicle_edge::enrollment::DefaultCameraCaptureConfiguration();
   const auto defaults = vehicle_edge::ParseCameraVideoPublishConfig(camera);
   Require(defaults.width == 1280 && defaults.height == 720 &&
-              defaults.fps == 30 && defaults.bitrate_bps == 2000000,
+              defaults.fps == 30 && defaults.bitrate_bps == 500000,
           "camera output did not determine publication settings");
   camera["output_width"] = 640;
   camera["output_height"] = 480;
@@ -174,6 +174,7 @@ void LoadCameraPublicationSettings() {
   directory.Write("cameras.json", camera);
   const auto loaded = load();
   Require(loaded.media_enabled && loaded.camera_layout == "three" &&
+              loaded.control_mode == "cyber" &&
               loaded.camera_source == "h264_annexb" &&
               loaded.livekit_url == "wss://gateway.example.com",
           "worker rejected generated media settings");
@@ -186,6 +187,7 @@ void LoadCameraPublicationSettings() {
   directory.Write("cameras.json", camera);
   Reject(load);
   runtime["media_enabled"] = false;
+  runtime["control_mode"] = "disabled";
   runtime["camera_layout"] = "single";
   Require(!load().video_publish, "disabled media loaded camera settings");
   runtime["media_enabled"] = true;

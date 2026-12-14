@@ -17,7 +17,7 @@ struct VideoPublishConfig {
   unsigned width = 1280;
   unsigned height = 720;
   unsigned fps = 30;
-  unsigned bitrate_bps = 2000000;
+  unsigned bitrate_bps = 500000;
 };
 
 struct MediaWorkerConfig : AuthConfig {

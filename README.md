@@ -98,7 +98,8 @@ OAuth and Gateway `device-auth-check`, and only then committed to
 `/etc/teleop/credentials.json` (without `allow_insecure_localhost` in
 production) and complete runtime defaults in `/etc/teleop/device.json`
 (`credentials_file` reference). New configurations enable three-camera H.264
-media. Remote control and tasks start disabled. The default LiveKit URL
+media and set `control_mode` to `cyber`. The default system status channel is
+`/apollo/monitor/system_status`. Tasks start disabled. The default LiveKit URL
 uses the Gateway address with a WebSocket scheme. Set `livekit_url` for a
 separate media endpoint or
 `media_worker_path` for an alternate executable in `bootstrap.json`.
@@ -107,7 +108,8 @@ The default database and camera configuration paths are
 Explicit `data_store_path: null` still disables durable storage.
 `DefaultRuntimeConfiguration` defines the generated fields. Existing files gain
 only missing keys and preserve explicit values, including `false` and optional
-`null`. Backfill uses the previous media defaults for absent fields.
+`null`. Backfill keeps the previous media defaults and sets missing
+`control_mode` to `disabled` for existing configurations.
 Enrollment and backfill omit `control_longitudinal_mode` and
 `max_remote_speed_mps` unless already present. Teleop reads both values from
 `teleop_component_conf.pb.txt`. Repeated authentication leaves the runtime file
@@ -169,7 +171,7 @@ data directory outside the container writable layer if containers are replaced.
 The wrapper also calls `vehicle_bootstrap --prepare-camera-config --gateway-url
 HTTPS_URL --runtime-user USER`. `DefaultCameraCaptureConfiguration` supplies three devices
 (`/dev/video0`, `/dev/video1`, `/dev/video2`), 1920x1080 at 30 fps, 1280x720
-output, 2000000 bps and keyframe interval 30. The command creates a missing
+output, 500000 bps per track and keyframe interval 30. The command creates a missing
 protected camera JSON as root-owned runtime-group `0640` in root-managed mode
 (`0600` for fully non-root mode), preserves existing contents and custom paths, and
 skips explicit null. It performs no camera or network operations and changes
@@ -177,8 +179,8 @@ no runtime switches. Non-root preparation accepts `--prepare-camera-config
 --config PATH` with a protected bootstrap config. Use the matching Apollo
 runtime: a prepared capture path is inactive with disabled media or simulation;
 physical capture requires enabled H264 media, the camera build option and a
-layout matching the file's device count. The generated runtime retains its
-existing `single` layout; select `three` to activate the three-device file.
+layout matching the file's device count. New installations use `three`.
+Existing installations with a `single` layout require a one-device file.
 
 For enabled H264 camera capture, the media worker reads the same protected
 `camera_capture_config` file. It initializes each encoded video source with
