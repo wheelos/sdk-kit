@@ -29,6 +29,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -69,6 +70,54 @@ unsigned CameraNumber(const Json::Value &root, const char *name,
   return root[name].asUInt();
 }
 
+std::vector<VideoPublishConfig> ParseCameraVideoPublishConfigs(
+    const Json::Value &root, const std::vector<std::string> &tracks) {
+  if (!root.isObject() || (tracks.size() != 1 && tracks.size() != 3))
+    throw std::invalid_argument("invalid camera publication configuration");
+  if (!root.isMember("cameras")) {
+    const auto shared = ParseCameraVideoPublishConfig(root);
+    return std::vector<VideoPublishConfig>(tracks.size(), shared);
+  }
+  if (root.isMember("devices") || !root["cameras"].isArray() ||
+      root["cameras"].size() != tracks.size())
+    throw std::invalid_argument(
+        "camera publication entries differ from camera layout");
+
+  const std::set<std::string> camera_fields{
+      "track", "device", "width", "height", "fps", "output_width",
+      "output_height", "bitrate_bps", "keyframe_interval"};
+  std::set<std::string> devices;
+  std::vector<VideoPublishConfig> result;
+  result.reserve(tracks.size());
+  for (Json::ArrayIndex i = 0; i < root["cameras"].size(); ++i) {
+    const auto &entry = root["cameras"][i];
+    if (!entry.isObject())
+      throw std::invalid_argument(
+          "camera publication entry must be an object");
+    for (const auto &name : entry.getMemberNames()) {
+      if (!camera_fields.count(name))
+        throw std::invalid_argument("unknown camera publication setting");
+    }
+    if (!entry["track"].isString() ||
+        entry["track"].asString() != tracks[i] ||
+        !entry["device"].isString() ||
+        entry["device"].asString().rfind("/dev/video", 0) != 0 ||
+        !devices.insert(entry["device"].asString()).second)
+      throw std::invalid_argument(
+          "camera publication entry has an invalid track/device mapping");
+
+    Json::Value merged = root;
+    merged.removeMember("cameras");
+    merged.removeMember("devices");
+    for (const auto &name : camera_fields) {
+      if (entry.isMember(name)) merged[name] = entry[name];
+    }
+    (void)CameraNumber(merged, "keyframe_interval", 30, 1, 120);
+    result.push_back(ParseCameraVideoPublishConfig(merged));
+  }
+  return result;
+}
+
 std::string FetchMediaTokenFallback(const MediaWorkerConfig &config) {
   AuthenticatedClient client(config);
   const auto response =
@@ -88,6 +137,18 @@ VideoPublishConfig ParseCameraVideoPublishConfig(const Json::Value &root) {
   if (!root.isObject())
     throw std::invalid_argument(
         "camera capture configuration must be an object");
+  if (root.isMember("cameras")) {
+    if (!root["cameras"].isArray() || root["cameras"].empty() ||
+        !root["cameras"][0].isObject())
+      throw std::invalid_argument("camera entries must be a non-empty array");
+    Json::Value first = root["cameras"][0];
+    for (const auto *field : {"width", "height", "fps", "output_width",
+                              "output_height", "bitrate_bps"}) {
+      if (!first.isMember(field) && root.isMember(field))
+        first[field] = root[field];
+    }
+    return ParseCameraVideoPublishConfig(first);
+  }
   // Match the capture pipeline's defaults and bounds. Publish its encoded
   // output dimensions, not the sensor's input dimensions.
   const auto input_width = CameraNumber(root, "width", 1920, 16, 4096);
@@ -173,8 +234,16 @@ MediaWorkerConfig LoadMediaWorkerConfig(const std::string &path) {
   auto config = ParseMediaWorkerConfig(LoadDeviceConfigJSON(path));
   if (config.media_enabled && config.camera_source == "h264_annexb" &&
       !config.camera_capture_config.empty()) {
-    config.video_publish = ParseCameraVideoPublishConfig(
-        LoadProtectedJSON(config.camera_capture_config));
+    const auto camera_config = LoadProtectedJSON(config.camera_capture_config);
+    const std::vector<std::string> tracks =
+        config.camera_layout == "three"
+            ? std::vector<std::string>{"camera-left", "camera-center",
+                                       "camera-right"}
+            : std::vector<std::string>{config.camera_track};
+    config.camera_video_publish =
+        ParseCameraVideoPublishConfigs(camera_config, tracks);
+    if (!config.camera_video_publish.empty())
+      config.video_publish = config.camera_video_publish.front();
   }
   return config;
 }
@@ -543,13 +612,18 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
     std::vector<std::vector<std::uint8_t>> patterns;
     std::map<std::string, std::uint64_t> corridor_sequence;
     std::string corridor_stream;
-    for (const auto &name : names) {
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      const auto &name = names[i];
+      const VideoPublishConfig *video = nullptr;
+      if (i < config.camera_video_publish.size())
+        video = &config.camera_video_publish[i];
+      else if (config.video_publish)
+        video = &*config.video_publish;
       std::shared_ptr<livekit::VideoSource> source;
       if (encoded) {
         auto encoded_source = std::make_shared<livekit::EncodedVideoSource>(
             livekit::VideoCodec::H264,
-            config.video_publish ? config.video_publish->width : 640,
-            config.video_publish ? config.video_publish->height : 480);
+            video ? video->width : 640, video ? video->height : 480);
         encoded_sources.push_back(encoded_source);
         source = std::move(encoded_source);
       } else {
@@ -564,21 +638,20 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
             livekit::VideoEncoderBackend::PreEncoded;
         publish_options.video_codec = livekit::VideoCodec::H264;
         publish_options.simulcast = false;
-        if (config.video_publish) {
-          const auto &video = *config.video_publish;
+        if (video) {
           publish_options.video_encoding = livekit::VideoEncodingOptions{
-              video.bitrate_bps, static_cast<double>(video.fps)};
+              video->bitrate_bps, static_cast<double>(video->fps)};
         }
         publish_options.frame_metadata_features.emplace();
         publish_options.frame_metadata_features->user_timestamp = true;
         publish_options.frame_metadata_features->user_data = stamp_camera;
         participant->publishTrack(track, publish_options);
-        if (config.video_publish) {
-          const auto &video = *config.video_publish;
+        if (video) {
           std::cerr << "[teleop_video_publish] track=" << name
-                    << " width=" << video.width << " height=" << video.height
-                    << " max_bitrate_bps=" << video.bitrate_bps
-                    << " max_fps=" << video.fps << "\n";
+                    << " width=" << video->width
+                    << " height=" << video->height
+                    << " max_bitrate_bps=" << video->bitrate_bps
+                    << " max_fps=" << video->fps << "\n";
         }
       } else {
         track = livekit::LocalVideoTrack::createLocalVideoTrack(name, source);

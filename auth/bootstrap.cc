@@ -960,16 +960,30 @@ Json::Value DefaultRuntimeConfiguration(const std::string& credentials_file,
 
 Json::Value DefaultCameraCaptureConfiguration() {
   Json::Value config(Json::objectValue);
-  config["devices"] = Json::Value(Json::arrayValue);
-  for (const auto* device : {"/dev/video0", "/dev/video1", "/dev/video2"})
-    config["devices"].append(device);
-  config["width"] = 1920;
-  config["height"] = 1080;
-  config["fps"] = 30;
-  config["output_width"] = 1280;
-  config["output_height"] = 720;
-  config["bitrate_bps"] = 500000;
-  config["keyframe_interval"] = 30;
+  config["cameras"] = Json::Value(Json::arrayValue);
+  struct DefaultCamera {
+    const char* track;
+    const char* device;
+    unsigned output_width;
+    unsigned output_height;
+  };
+  const DefaultCamera cameras[] = {
+      {"camera-left", "/dev/video0", 960, 540},
+      {"camera-center", "/dev/video1", 1280, 720},
+      {"camera-right", "/dev/video2", 960, 540}};
+  for (const auto& camera_mapping : cameras) {
+    Json::Value camera(Json::objectValue);
+    camera["track"] = camera_mapping.track;
+    camera["device"] = camera_mapping.device;
+    camera["width"] = 1920;
+    camera["height"] = 1080;
+    camera["fps"] = 20;
+    camera["output_width"] = camera_mapping.output_width;
+    camera["output_height"] = camera_mapping.output_height;
+    camera["bitrate_bps"] = 500000;
+    camera["keyframe_interval"] = 20;
+    config["cameras"].append(std::move(camera));
+  }
   return config;
 }
 

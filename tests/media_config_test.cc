@@ -86,13 +86,14 @@ void NullableMediaConfiguration() {
 void CameraPublicationSettings() {
   auto camera = vehicle_edge::enrollment::DefaultCameraCaptureConfiguration();
   const auto defaults = vehicle_edge::ParseCameraVideoPublishConfig(camera);
-  Require(defaults.width == 1280 && defaults.height == 720 &&
-              defaults.fps == 30 && defaults.bitrate_bps == 500000,
+  Require(defaults.width == 960 && defaults.height == 540 &&
+              defaults.fps == 20 && defaults.bitrate_bps == 500000,
           "camera output did not determine publication settings");
-  camera["output_width"] = 640;
-  camera["output_height"] = 480;
-  camera["fps"] = 15;
-  camera["bitrate_bps"] = 750000;
+  auto& first = camera["cameras"][0];
+  first["output_width"] = 640;
+  first["output_height"] = 480;
+  first["fps"] = 15;
+  first["bitrate_bps"] = 750000;
   const auto custom = vehicle_edge::ParseCameraVideoPublishConfig(camera);
   Require(custom.width == 640 && custom.height == 480 && custom.fps == 15 &&
               custom.bitrate_bps == 750000,
@@ -109,16 +110,16 @@ void CameraPublicationSettings() {
                                Json::Value("30"), Json::Value(-1),
                                Json::Value(0), Json::Value(10000001)}) {
       auto bad = camera;
-      bad[name] = invalid;
+      bad["cameras"][0][name] = invalid;
       Reject([&] { vehicle_edge::ParseCameraVideoPublishConfig(bad); });
     }
   }
   for (const auto* name : {"width", "height", "output_width", "output_height"}) {
     auto bad = camera;
-    bad[name] = 641;
+    bad["cameras"][0][name] = 641;
     Reject([&] { vehicle_edge::ParseCameraVideoPublishConfig(bad); });
   }
-  camera["output_width"] = 2048;
+  camera["cameras"][0]["output_width"] = 2048;
   Reject([&] { vehicle_edge::ParseCameraVideoPublishConfig(camera); });
   Reject([&] {
     vehicle_edge::ParseCameraVideoPublishConfig(Json::Value(Json::arrayValue));
@@ -167,10 +168,13 @@ void LoadCameraPublicationSettings() {
   };
   Reject(load);  // A configured, missing camera file must not fall back to VGA.
   auto camera = vehicle_edge::enrollment::DefaultCameraCaptureConfiguration();
-  camera["output_width"] = 960;
-  camera["output_height"] = 540;
   camera["bitrate_bps"] = 1200000;
-  camera["fps"] = 24;
+  for (auto& stream : camera["cameras"]) {
+    stream["output_width"] = 960;
+    stream["output_height"] = 540;
+    stream["fps"] = 24;
+    stream["bitrate_bps"] = 1200000;
+  }
   directory.Write("cameras.json", camera);
   const auto loaded = load();
   Require(loaded.media_enabled && loaded.camera_layout == "three" &&
@@ -183,7 +187,7 @@ void LoadCameraPublicationSettings() {
               loaded.video_publish->bitrate_bps == 1200000 &&
               loaded.video_publish->fps == 24,
           "worker did not load its configured camera file");
-  camera["fps"] = 0;
+  for (auto& stream : camera["cameras"]) stream["fps"] = 0;
   directory.Write("cameras.json", camera);
   Reject(load);
   runtime["media_enabled"] = false;

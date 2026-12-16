@@ -3,6 +3,7 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <json/json.h>
 
@@ -27,6 +28,8 @@ struct MediaWorkerConfig : AuthConfig {
   std::string camera_layout = "single";
   std::string camera_track = "camera0";
   std::string camera_capture_config;
+  std::vector<VideoPublishConfig> camera_video_publish;
+  // First stream's settings retained for callers using the legacy field.
   std::optional<VideoPublishConfig> video_publish;
   std::string control_mode = "disabled";
 };

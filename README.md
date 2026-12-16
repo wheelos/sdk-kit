@@ -169,9 +169,14 @@ without the root-managed `runtime_user` field. SQLite files and tables
 are created by the Apollo runtime on startup, not by enrollment. Persist the
 data directory outside the container writable layer if containers are replaced.
 The wrapper also calls `vehicle_bootstrap --prepare-camera-config --gateway-url
-HTTPS_URL --runtime-user USER`. `DefaultCameraCaptureConfiguration` supplies three devices
-(`/dev/video0`, `/dev/video1`, `/dev/video2`), 1920x1080 at 30 fps, 1280x720
-output, 500000 bps per track and keyframe interval 30. The command creates a missing
+HTTPS_URL --runtime-user USER`. `DefaultCameraCaptureConfiguration` supplies
+three ordered camera entries (`camera-left`, `camera-center`, `camera-right`,
+mapped to `/dev/video0`, `/dev/video1`, `/dev/video2`), each at 1920x1080
+capture at 20 fps, with 500000 bps and keyframe interval 20 per track. The
+left/right outputs are 960x540; the center output is 1280x720. The generated
+file contains only the `cameras` array. Capture/output dimensions, frame rate,
+bitrate and keyframe interval can be set independently per entry. The command
+creates a missing
 protected camera JSON as root-owned runtime-group `0640` in root-managed mode
 (`0600` for fully non-root mode), preserves existing contents and custom paths, and
 skips explicit null. It performs no camera or network operations and changes
@@ -179,19 +184,20 @@ no runtime switches. Non-root preparation accepts `--prepare-camera-config
 --config PATH` with a protected bootstrap config. Use the matching Apollo
 runtime: a prepared capture path is inactive with disabled media or simulation;
 physical capture requires enabled H264 media, the camera build option and a
-layout matching the file's device count. New installations use `three`.
-Existing installations with a `single` layout require a one-device file.
+layout matching the file's camera count. New installations use `three`.
+Existing installations with a `single` layout require one camera entry.
 
 For enabled H264 camera capture, the media worker reads the same protected
 `camera_capture_config` file. It initializes each encoded video source with
-`output_width`/`output_height` and explicitly publishes with `bitrate_bps` and
-`fps` as per-track limits. This prevents LiveKit's initial-resolution defaults
-from silently limiting a 720p camera to a VGA publication budget. These are
-ceilings; congestion feedback may still lower the encoder bitrate. Each track
-logs its publication settings as `[teleop_video_publish]`. Changes take effect
-when the capture pipeline and media worker are restarted. Disabled media and
-simulation do not load the camera file. Encoded integrations with a missing or
-null capture path retain their existing publication behavior.
+that camera's `output_width`/`output_height` and explicitly publishes with
+that camera's `bitrate_bps` and `fps` as per-track limits. This prevents
+LiveKit's initial-resolution defaults from silently limiting a 720p camera to
+a VGA publication budget. These are ceilings; congestion feedback may still
+lower the encoder bitrate. Each track logs its publication settings as
+`[teleop_video_publish]`. Changes take effect when the capture pipeline and
+media worker are restarted. Disabled media and simulation do not load the
+camera file. Encoded integrations with a missing or null capture path retain
+their existing publication behavior.
 
 Consumers must support nullable runtime fields before enrollment backfills the
 expanded configuration. Older minimal runtime files remain valid; loading a
