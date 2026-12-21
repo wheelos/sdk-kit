@@ -86,8 +86,8 @@ void NullableMediaConfiguration() {
 void CameraPublicationSettings() {
   auto camera = vehicle_edge::enrollment::DefaultCameraCaptureConfiguration();
   const auto defaults = vehicle_edge::ParseCameraVideoPublishConfig(camera);
-  Require(defaults.width == 960 && defaults.height == 540 &&
-              defaults.fps == 20 && defaults.bitrate_bps == 500000,
+  Require(defaults.width == 854 && defaults.height == 480 &&
+              defaults.fps == 20 && defaults.bitrate_bps == 450000,
           "camera output did not determine publication settings");
   auto& first = camera["cameras"][0];
   first["output_width"] = 640;
@@ -167,6 +167,21 @@ void LoadCameraPublicationSettings() {
   };
   Reject(load);  // A configured, missing camera file must not fall back to VGA.
   auto camera = vehicle_edge::enrollment::DefaultCameraCaptureConfiguration();
+  directory.Write("cameras.json", camera);
+  const auto defaults = load();
+  Require(defaults.camera_layout == "four" &&
+              defaults.camera_video_publish.size() == 4,
+          "worker did not load all four default cameras");
+  for (unsigned i = 0; i < defaults.camera_video_publish.size(); ++i) {
+    const auto& stream = defaults.camera_video_publish[i];
+    const bool side = i == 0 || i == 2;
+    Require(stream.width == (side ? 854u : 1920u) &&
+                stream.height == (side ? 480u : 1080u) &&
+                stream.bitrate_bps == (side ? 450000u : 2500000u) &&
+                stream.fps == 20,
+            "worker changed the default publication settings for a camera");
+  }
+
   camera["bitrate_bps"] = 1200000;
   for (auto& stream : camera["cameras"]) {
     stream["output_width"] = 960;
@@ -186,8 +201,6 @@ void LoadCameraPublicationSettings() {
               loaded.video_publish->bitrate_bps == 1200000 &&
               loaded.video_publish->fps == 24,
           "worker did not load its configured camera file");
-  Require(load().camera_layout == "four",
-          "worker rejected the default four-camera layout");
   for (auto& stream : camera["cameras"]) stream["fps"] = 0;
   directory.Write("cameras.json", camera);
   Reject(load);

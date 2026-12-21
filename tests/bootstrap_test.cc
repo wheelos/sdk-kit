@@ -1270,20 +1270,20 @@ void CameraConfigurationPreparation() {
     "cameras": [
       {"track": "camera-left", "device": "/dev/video0",
        "width": 1920, "height": 1080, "fps": 20,
-       "output_width": 960, "output_height": 540,
-       "bitrate_bps": 500000, "keyframe_interval": 20},
+       "output_width": 854, "output_height": 480,
+       "bitrate_bps": 450000, "keyframe_interval": 20},
       {"track": "camera-center", "device": "/dev/video1",
        "width": 1920, "height": 1080, "fps": 20,
-       "output_width": 1280, "output_height": 720,
-       "bitrate_bps": 500000, "keyframe_interval": 20},
+       "output_width": 1920, "output_height": 1080,
+       "bitrate_bps": 2500000, "keyframe_interval": 20},
       {"track": "camera-right", "device": "/dev/video2",
        "width": 1920, "height": 1080, "fps": 20,
-       "output_width": 960, "output_height": 540,
-       "bitrate_bps": 500000, "keyframe_interval": 20},
+       "output_width": 854, "output_height": 480,
+       "bitrate_bps": 450000, "keyframe_interval": 20},
       {"track": "camera-rear-center", "device": "/dev/video3",
        "width": 1920, "height": 1080, "fps": 20,
-       "output_width": 1280, "output_height": 720,
-       "bitrate_bps": 500000, "keyframe_interval": 20}
+       "output_width": 1920, "output_height": 1080,
+       "bitrate_bps": 2500000, "keyframe_interval": 20}
     ]
   })");
   const auto actual = e::DefaultCameraCaptureConfiguration();

@@ -966,12 +966,13 @@ Json::Value DefaultCameraCaptureConfiguration() {
     const char* device;
     unsigned output_width;
     unsigned output_height;
+    unsigned bitrate_bps;
   };
   const DefaultCamera cameras[] = {
-      {"camera-left", "/dev/video0", 960, 540},
-      {"camera-center", "/dev/video1", 1280, 720},
-      {"camera-right", "/dev/video2", 960, 540},
-      {"camera-rear-center", "/dev/video3", 1280, 720}};
+      {"camera-left", "/dev/video0", 854, 480, 450000},
+      {"camera-center", "/dev/video1", 1920, 1080, 2500000},
+      {"camera-right", "/dev/video2", 854, 480, 450000},
+      {"camera-rear-center", "/dev/video3", 1920, 1080, 2500000}};
   for (const auto& camera_mapping : cameras) {
     Json::Value camera(Json::objectValue);
     camera["track"] = camera_mapping.track;
@@ -981,7 +982,7 @@ Json::Value DefaultCameraCaptureConfiguration() {
     camera["fps"] = 20;
     camera["output_width"] = camera_mapping.output_width;
     camera["output_height"] = camera_mapping.output_height;
-    camera["bitrate_bps"] = 500000;
+    camera["bitrate_bps"] = camera_mapping.bitrate_bps;
     camera["keyframe_interval"] = 20;
     config["cameras"].append(std::move(camera));
   }

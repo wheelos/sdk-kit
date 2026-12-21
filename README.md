@@ -97,7 +97,7 @@ inside `enrollment.json`, validated for exact `token_url`/`issuer` origin plus
 OAuth and Gateway `device-auth-check`, and only then committed to
 `/etc/teleop/credentials.json` (without `allow_insecure_localhost` in
 production) and complete runtime defaults in `/etc/teleop/device.json`
-(`credentials_file` reference). New configurations enable three-camera H.264
+(`credentials_file` reference). New configurations enable four-camera H.264
 media and set `control_mode` to `cyber`. The default system status channel is
 `/apollo/monitor/system_status`. Tasks start disabled. The default LiveKit URL
 uses the Gateway address with a WebSocket scheme. Set `livekit_url` for a
@@ -108,8 +108,9 @@ The default database and camera configuration paths are
 Explicit `data_store_path: null` still disables durable storage.
 `DefaultRuntimeConfiguration` defines the generated fields. Existing files gain
 only missing keys and preserve explicit values, including `false` and optional
-`null`. Backfill keeps the previous media defaults and sets missing
-`control_mode` to `disabled` for existing configurations.
+`null`. For older files, backfill sets missing `media_enabled` to `false`,
+`camera_layout` to `single` and `control_mode` to `disabled`. Missing
+`camera_source`, `livekit_url` and `media_worker_path` default to `null`.
 Enrollment and backfill omit `control_longitudinal_mode` and
 `max_remote_speed_mps` unless already present. Teleop reads both values from
 `teleop_component_conf.pb.txt`. Repeated authentication leaves the runtime file
@@ -168,45 +169,86 @@ with its protected bootstrap config. Fully non-root enrollment remains supported
 without the root-managed `runtime_user` field. SQLite files and tables
 are created by the Apollo runtime on startup, not by enrollment. Persist the
 data directory outside the container writable layer if containers are replaced.
-The wrapper also calls `vehicle_bootstrap --prepare-camera-config --gateway-url
-HTTPS_URL --runtime-user USER`. `DefaultCameraCaptureConfiguration` supplies
-four ordered camera entries (`camera-left`, `camera-center`, `camera-right`,
-`camera-rear-center`, mapped to `/dev/video0` through `/dev/video3`), each at 1920x1080
-capture at 20 fps, with 500000 bps and keyframe interval 20 per track. The
-left/right outputs are 960x540; the center output is 1280x720. The generated
-file contains only the `cameras` array. Capture/output dimensions, frame rate,
-bitrate and keyframe interval can be set independently per entry.
-creates a missing
-protected camera JSON as root-owned runtime-group `0640` in root-managed mode
-(`0600` for fully non-root mode), preserves existing contents and custom paths, and
-skips explicit null. It performs no camera or network operations and changes
-no runtime switches. Non-root preparation accepts `--prepare-camera-config
---config PATH` with a protected bootstrap config. Use the matching Apollo
-runtime: a prepared capture path is inactive with disabled media or simulation;
-physical capture requires enabled H264 media, the camera build option and a
-layout matching the file's camera count. New installations use `three`.
-Existing installations with a `single` layout require one camera entry.
 
-For enabled H264 camera capture, the media worker reads the same protected
-`camera_capture_config` file. It initializes each encoded video source with
-that camera's `output_width`/`output_height` and explicitly publishes with
-that camera's `bitrate_bps` and `fps` as per-track limits. This prevents
-LiveKit's initial-resolution defaults from silently limiting a 720p camera to
-a VGA publication budget. These are ceilings; congestion feedback may still
-lower the encoder bitrate. Each track logs its publication settings as
-`[teleop_video_publish]`. Changes take effect when the capture pipeline and
-media worker are restarted. Disabled media and simulation do not load the
-camera file. Encoded integrations with a missing or null capture path retain
+### Camera preparation and layouts
+
+The Apollo wrapper runs `vehicle_bootstrap --prepare-camera-config
+--gateway-url HTTPS_URL --runtime-user USER`. For non-root preparation, use
+`vehicle_bootstrap --prepare-camera-config --config PATH` with a protected
+bootstrap config. Preparation respects custom `camera_capture_config` paths,
+skips explicit `null` and preserves existing file contents. A missing file
+is created as root-owned, runtime-group-readable `0640` in root-managed mode
+or account-owned `0600` in non-root mode. Preparation runs offline without
+opening cameras or changing runtime switches.
+
+[DefaultCameraCaptureConfiguration](auth/bootstrap.cc) generates a `cameras`
+array at the configured path (default `/etc/teleop/cameras.json`). All four
+entries specify 1920×1080 capture at 20 fps and `keyframe_interval` of 20.
+
+| Slot | `track` | `device` | Output size | `bitrate_bps` |
+| ---: | --- | --- | --- | ---: |
+| 0 | `camera-left` | `/dev/video0` | 854×480 | 450000 |
+| 1 | `camera-center` | `/dev/video1` | 1920×1080 | 2500000 |
+| 2 | `camera-right` | `/dev/video2` | 854×480 | 450000 |
+| 3 | `camera-rear-center` | `/dev/video3` | 1920×1080 | 2500000 |
+
+New installations use `camera_layout` set to `four`. The generator always
+writes four entries when creating a file. For `three`, keep slots 0–2 in
+order. For `single`, configure one entry in slot 0 matching `camera_track`
+(default `camera0`). Check the count, track order and distinct device paths
+before enabling capture on an existing installation.
+
+### H.264 publication
+
+With `media_enabled` set to `true`, `camera_source` set to `h264_annexb`
+and a configured capture path, [the media worker](livekit/media_backend.cc)
+reads the same protected camera file as Apollo. Apollo requires its built-in
+camera option for physical capture. Simulation and disabled media skip the
+file. A null or missing capture path lets pre-encoded integrations retain
 their existing publication behavior.
 
-Video feedback v1 carries optional `camera_bitrate_bps` in media track order
-(left, center, right, rear-center, or slot 0 for single-camera layouts).
-The array always has four entries. A zero leaves the previous request for that
-camera unchanged. IPC retries and pending ingress updates keep the latest
-nonzero request per camera. The scalar `target_bitrate_bps` on the wire is the
-lowest nonzero request in the packet for older supervisors. Updated supervisors
-use the array whenever it contains a request and only broadcast scalar-only
-feedback. Keyframe requests still use `camera_mask` independently.
+Each track uses its own `output_width` and `output_height` for the encoded
+source, with `bitrate_bps` and `fps` as explicit publication limits. This
+avoids implicit resolution-based limits. The worker publishes pre-encoded
+H.264 with simulcast disabled. Actual encoded and received rates can vary.
+The four default video ceilings total 5.9 Mbps before transport overhead
+and retransmissions. Existing installations keep their configured limits.
+
+After editing the camera file, restart the capture runtime and worker at a
+safe maintenance point. Check stderr for `[teleop_video_publish]` with the
+expected `track`, `width`, `height`, `max_bitrate_bps` and `max_fps`.
+Apollo reports the encoder settings and local H.264 output separately in
+`[teleop_bitrate]`.
+
+### Per-camera feedback over IPC
+
+The worker polls each encoded source for feedback. A v1 packet can carry
+four `camera_bitrate_bps` slots in the order above. For example, this packet
+updates the front and rear tracks while preserving both side rates.
+
+```json
+{
+  "version": 1,
+  "keyframe_requested": false,
+  "camera_bitrate_bps": [0, 2200000, 0, 2100000],
+  "target_bitrate_bps": 2100000,
+  "framerate_fps": 20
+}
+```
+
+- [EncodedIngress](livekit/encoded_video.cc) prefers the array whenever it
+  contains a nonzero request. Zero slots leave the previous rates unchanged.
+  IPC retries and pending updates preserve the latest nonzero request per
+  camera. Reactivation resets rate state for the new session.
+- The worker sends the smallest nonzero request in the packet as
+  `target_bitrate_bps` for older supervisors. A legacy worker sending only
+  a scalar rate causes that request to apply to every camera. Deploy matching
+  worker, supervisor and capture code for independent control.
+- `camera_mask` selects tracks for keyframe requests independently of bitrate.
+  Apollo adjusts encoder bitrate while keeping the configured output size
+  and frame rate fixed.
+
+### Runtime compatibility and credentials
 
 Consumers must support nullable runtime fields before enrollment backfills the
 expanded configuration. Older minimal runtime files remain valid; loading a
