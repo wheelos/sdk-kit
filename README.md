@@ -199,6 +199,15 @@ media worker are restarted. Disabled media and simulation do not load the
 camera file. Encoded integrations with a missing or null capture path retain
 their existing publication behavior.
 
+Video feedback v1 carries optional `camera_bitrate_bps` in media track order
+(left, center, right, rear-center, or slot 0 for single-camera layouts).
+The array always has four entries. A zero leaves the previous request for that
+camera unchanged. IPC retries and pending ingress updates keep the latest
+nonzero request per camera. The scalar `target_bitrate_bps` on the wire is the
+lowest nonzero request in the packet for older supervisors. Updated supervisors
+use the array whenever it contains a request and only broadcast scalar-only
+feedback. Keyframe requests still use `camera_mask` independently.
+
 Consumers must support nullable runtime fields before enrollment backfills the
 expanded configuration. Older minimal runtime files remain valid; loading a
 file without `data_store_path` still disables storage until enrollment backfills

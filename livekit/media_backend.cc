@@ -783,15 +783,13 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
           }
           if (requested.rate_control &&
               requested.rate_control->target_bitrate_bps > 0) {
-            const auto bps = requested.rate_control->target_bitrate_bps;
-            feedback.target_bitrate_bps =
-                feedback.target_bitrate_bps == 0
-                    ? bps
-                    : std::min(feedback.target_bitrate_bps, bps);
+            // Keep the latest pending request for each track across IPC retries.
+            feedback.camera_bitrate_bps[cam] =
+                requested.rate_control->target_bitrate_bps;
             feedback.framerate_fps = requested.rate_control->framerate_fps;
           }
         }
-        if (feedback.keyframe_requested || feedback.target_bitrate_bps) {
+        if (feedback.keyframe_requested || feedback.HasCameraBitrates()) {
           if (vehicle_edge::SendVideoFeedback(4, feedback)) feedback = {};
         }
         // Bound work per supervisor iteration, even if a producer floods IPC.

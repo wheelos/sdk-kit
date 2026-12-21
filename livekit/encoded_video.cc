@@ -142,7 +142,9 @@ void EncodedIngress::Activate(bool active) {
       stream.last_timestamp = 0;
     next_camera_ = 0;
     active_ = active;
-    if (!active_)
+    if (active_)
+      feedback_.reset_camera_rates = true;
+    else
       feedback_ = {};
   }
 }
@@ -209,7 +211,17 @@ void EncodedIngress::Feedback(const VideoFeedback &feedback) {
         feedback.camera_mask ? feedback.camera_mask
                              : ((1u << kMaxCameraStreams) - 1u);
   }
-  if (feedback.target_bitrate_bps) {
+  if (feedback.HasCameraBitrates()) {
+    // A zero slot is a sparse update. Never copy a sibling's rate into it.
+    for (std::size_t i = 0; i < kMaxCameraStreams; ++i) {
+      if (feedback.camera_bitrate_bps[i])
+        feedback_.camera_bitrate_bps[i] = feedback.camera_bitrate_bps[i];
+    }
+    feedback_.target_bitrate_bps = 0;
+    feedback_.framerate_fps = feedback.framerate_fps;
+  } else if (feedback.target_bitrate_bps) {
+    // Pre-array worker: expand a broadcast before merging subsequent updates.
+    feedback_.camera_bitrate_bps.fill(feedback.target_bitrate_bps);
     feedback_.target_bitrate_bps = feedback.target_bitrate_bps;
     feedback_.framerate_fps = feedback.framerate_fps;
   }
@@ -321,7 +333,17 @@ bool SendVideoFeedback(int fd, const VideoFeedback &feedback) {
   Json::Value value;
   value["version"] = 1;
   value["keyframe_requested"] = feedback.keyframe_requested;
-  value["target_bitrate_bps"] = Json::UInt64(feedback.target_bitrate_bps);
+  // Older v1 supervisors only read the scalar. Derive it on the wire only;
+  // the per-track controller never sees this compatibility projection.
+  auto legacy_bps = feedback.target_bitrate_bps;
+  if (feedback.HasCameraBitrates()) {
+    legacy_bps = 0;
+    for (const auto bps : feedback.camera_bitrate_bps) {
+      value["camera_bitrate_bps"].append(Json::UInt64(bps));
+      if (bps && (!legacy_bps || bps < legacy_bps)) legacy_bps = bps;
+    }
+  }
+  value["target_bitrate_bps"] = Json::UInt64(legacy_bps);
   value["framerate_fps"] = feedback.framerate_fps;
   if (feedback.camera_mask != 0)
     value["camera_mask"] = Json::UInt(feedback.camera_mask);
@@ -344,6 +366,16 @@ std::optional<VideoFeedback> ReceiveVideoFeedback(int fd) {
     throw std::runtime_error("invalid feedback frame rate");
   VideoFeedback feedback{value["keyframe_requested"].asBool(),
                          value["target_bitrate_bps"].asUInt64(), fps};
+  if (value.isMember("camera_bitrate_bps")) {
+    const auto &rates = value["camera_bitrate_bps"];
+    if (!rates.isArray() || rates.size() != kMaxCameraStreams)
+      throw std::runtime_error("invalid camera bitrate count");
+    for (Json::ArrayIndex i = 0; i < kMaxCameraStreams; ++i) {
+      if (!rates[i].isUInt64())
+        throw std::runtime_error("invalid camera bitrate");
+      feedback.camera_bitrate_bps[i] = rates[i].asUInt64();
+    }
+  }
   if (value.isMember("camera_mask"))
     feedback.camera_mask = value["camera_mask"].asUInt();
   return feedback;

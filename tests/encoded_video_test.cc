@@ -3,6 +3,7 @@
 
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 #include "vehicle_edge/encoded_video.h"
@@ -137,6 +138,32 @@ void Queue() {
           "single-camera discontinuity leaked keyframe request to siblings");
 }
 
+void CameraRateFeedback() {
+  EncodedIngress queue;
+  queue.Activate(true);
+  queue.TakeFeedback();
+
+  VideoFeedback first;
+  first.camera_bitrate_bps = {450000, 2400000, 0, 1900000};
+  queue.Feedback(first);
+  VideoFeedback next;
+  next.camera_bitrate_bps = {0, 1500000, 350000, 0};
+  queue.Feedback(next);
+  const auto rates = queue.TakeFeedback().camera_bitrate_bps;
+  Require(rates[0] == 450000 && rates[1] == 1500000 &&
+              rates[2] == 350000 && rates[3] == 1900000,
+          "pending rates did not merge independently by camera");
+  const VideoFeedback empty;
+  Require(queue.TakeFeedback().camera_bitrate_bps == empty.camera_bitrate_bps,
+          "consumed feedback replayed");
+  queue.Feedback(first);
+  queue.Activate(false);
+  queue.Feedback(next);
+  queue.Activate(true);
+  Require(queue.TakeFeedback().camera_bitrate_bps == empty.camera_bitrate_bps,
+          "new session inherited old camera rates");
+}
+
 void Validation() {
   auto frame = Frame(1);
   Require(ValidEncodedFrame(frame), "Annex B fixture invalid");
@@ -203,6 +230,51 @@ void IPC() {
                 feedback->target_bitrate_bps == 500000 &&
                 feedback->framerate_fps == 15,
             "feedback not returned");
+    VideoFeedback per_camera;
+    per_camera.camera_bitrate_bps = {450000, 2500000, 0, 2100000};
+    Require(SendVideoFeedback(sockets[1], per_camera), "camera rates send failed");
+    const auto decoded = ReceiveVideoFeedback(sockets[0]);
+    Require(decoded && decoded->camera_bitrate_bps == per_camera.camera_bitrate_bps &&
+                decoded->target_bitrate_bps == 450000,
+            "camera rates or v1 compatibility field lost in IPC");
+    EncodedIngress ingress;
+    ingress.Activate(true);
+    ingress.Feedback(*decoded);
+    const auto pending = ingress.TakeFeedback();
+    Require(pending.camera_bitrate_bps == per_camera.camera_bitrate_bps &&
+                pending.target_bitrate_bps == 0 && pending.reset_camera_rates,
+            "scalar leaked into a per-camera IPC update");
+    Require(!ingress.TakeFeedback().reset_camera_rates,
+            "session start delivered twice");
+    const std::string v1 =
+        R"({"version":1,"keyframe_requested":false,"target_bitrate_bps":800000,"framerate_fps":20)";
+    const auto input = [&](const std::string &body) {
+      Require(send(sockets[1], body.data(), body.size(), MSG_NOSIGNAL) > 0,
+              "feedback fixture send failed");
+      return ReceiveVideoFeedback(sockets[0]);
+    };
+    const auto scalar = input(v1 + "}");
+    Require(scalar && scalar->target_bitrate_bps == 800000 &&
+                scalar->camera_bitrate_bps == VideoFeedback{}.camera_bitrate_bps,
+            "legacy feedback decoding failed");
+    ingress.Feedback(*scalar);
+    ingress.Feedback(*decoded);
+    const auto mixed = ingress.TakeFeedback();
+    Require(mixed.camera_bitrate_bps[0] == 450000 &&
+                mixed.camera_bitrate_bps[1] == 2500000 &&
+                mixed.camera_bitrate_bps[2] == 800000 &&
+                mixed.camera_bitrate_bps[3] == 2100000,
+            "legacy and sparse feedback did not merge in arrival order");
+    for (const auto *bad : {"[1]", "[1,2,3,4,5]", "[0,-1,0,0]", "null",
+                            "[0,0,0,false]"}) {
+      bool invalid = false;
+      try {
+        input(v1 + R"(,"camera_bitrate_bps":)" + bad + "}");
+      } catch (const std::runtime_error &) {
+        invalid = true;
+      }
+      Require(invalid, "invalid camera rates accepted");
+    }
     const char malformed[] = "invalid";
     Require(send(sockets[1], malformed, sizeof(malformed), MSG_NOSIGNAL) > 0,
             "malformed fixture not sent");
@@ -242,6 +314,7 @@ void IPC() {
 int main() {
   try {
     Queue();
+    CameraRateFeedback();
     Validation();
     IPC();
     return 0;

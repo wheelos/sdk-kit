@@ -49,11 +49,23 @@ struct EncodedFrame {
 
 struct VideoFeedback {
   bool keyframe_requested = false;
+  // Scalar-only v1 senders supply a broadcast target. Per-track rates win.
   std::uint64_t target_bitrate_bps = 0;
   double framerate_fps = 0;
   // Bitmask of camera indices (bit i => camera i). Zero with keyframe_requested
   // preserves legacy broadcast behavior (request keyframe on all cameras).
   std::uint32_t camera_mask = 0;
+  // Latest nonzero publisher requests in camera index order. Zero = no update.
+  std::array<std::uint64_t, kMaxCameraStreams> camera_bitrate_bps{};
+  // Local ingress notification, never taken from the wire. The capture loop
+  // may miss a short inactive interval between two media sessions.
+  bool reset_camera_rates = false;
+
+  bool HasCameraBitrates() const {
+    for (const auto bps : camera_bitrate_bps)
+      if (bps) return true;
+    return false;
+  }
 };
 
 enum class FrameResult { ACCEPTED, INACTIVE, BUSY, INVALID, WAITING_KEYFRAME };
