@@ -199,7 +199,7 @@ HTTPResponse AuthenticatedClient::Get(const std::string &path,
 
 HTTPResponse AuthenticatedClient::Post(const std::string &path,
                                        const std::string &body,
-                                       HTTPTimeouts timeouts) {
+                                       HTTPTimeouts timeouts, BodyType type) {
   ValidateAPIPath(path);
   if (config_.IsLocalSimDebug() && !LoopbackURL(config_.gateway_url)) {
     throw std::invalid_argument(
@@ -209,7 +209,8 @@ HTTPResponse AuthenticatedClient::Post(const std::string &path,
     throw std::invalid_argument("device request body exceeds 64 KiB");
   }
   const auto token = token_provider_->GetToken();
-  auto response = http_.Post(config_.gateway_url + path, "application/json",
+  const char *mime = type == BodyType::Gzip ? "application/gzip" : "application/json";
+  auto response = http_.Post(config_.gateway_url + path, mime,
                              body, token, config_.allow_insecure_localhost,
                              timeouts);
   if (response.status == 401) {

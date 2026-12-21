@@ -540,7 +540,8 @@ void SimulationFrame(const std::string& vehicle, livekit::VideoSource* source,
     const char* camera = view < 0    ? "front"
                          : view == 0 ? "left"
                          : view == 1 ? "center"
-                                     : "right";
+                         : view == 2 ? "right"
+                                     : "rear-center";
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
                         generated.time_since_epoch())
                         .count();

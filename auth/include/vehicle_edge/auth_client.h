@@ -73,8 +73,9 @@ class AuthenticatedClient {
 
   void AcquireToken();
   HTTPResponse Get(const std::string &path, HTTPTimeouts timeouts = {});
+  enum class BodyType { Json, Gzip };
   HTTPResponse Post(const std::string &path, const std::string &body,
-                    HTTPTimeouts timeouts = {});
+                    HTTPTimeouts timeouts = {}, BodyType type = BodyType::Json);
 
   const AuthConfig &config() const noexcept { return config_; }
   const std::shared_ptr<SharedTokenProvider> &token_provider() const noexcept {

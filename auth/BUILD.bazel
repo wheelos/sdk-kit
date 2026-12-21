@@ -29,6 +29,7 @@ cc_library(
     linkopts = [
         "-lcurl",
         "-pthread",
+        "-lz",
     ],
     deps = [
         ":curl_sys",
