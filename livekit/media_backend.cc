@@ -72,7 +72,8 @@ unsigned CameraNumber(const Json::Value &root, const char *name,
 
 std::vector<VideoPublishConfig> ParseCameraVideoPublishConfigs(
     const Json::Value &root, const std::vector<std::string> &tracks) {
-  if (!root.isObject() || (tracks.size() != 1 && tracks.size() != 3))
+  if (!root.isObject() ||
+      (tracks.size() != 1 && tracks.size() != 3 && tracks.size() != 4))
     throw std::invalid_argument("invalid camera publication configuration");
   if (!root.isMember("cameras")) {
     const auto shared = ParseCameraVideoPublishConfig(root);
@@ -198,7 +199,8 @@ MediaWorkerConfig ParseMediaWorkerConfig(const Json::Value &root) {
       config.camera_source != "h264_annexb") {
     throw std::invalid_argument("invalid camera_source");
   }
-  if (config.camera_layout != "single" && config.camera_layout != "three") {
+  if (config.camera_layout != "single" && config.camera_layout != "three" &&
+      config.camera_layout != "four") {
     throw std::invalid_argument("invalid camera_layout");
   }
   if (!ValidIdentifier(config.camera_track)) {
@@ -236,10 +238,13 @@ MediaWorkerConfig LoadMediaWorkerConfig(const std::string &path) {
       !config.camera_capture_config.empty()) {
     const auto camera_config = LoadProtectedJSON(config.camera_capture_config);
     const std::vector<std::string> tracks =
-        config.camera_layout == "three"
+        config.camera_layout == "four"
             ? std::vector<std::string>{"camera-left", "camera-center",
-                                       "camera-right"}
-            : std::vector<std::string>{config.camera_track};
+                                       "camera-right", "camera-rear-center"}
+            : (config.camera_layout == "three"
+                   ? std::vector<std::string>{"camera-left", "camera-center",
+                                              "camera-right"}
+                   : std::vector<std::string>{config.camera_track});
     config.camera_video_publish =
         ParseCameraVideoPublishConfigs(camera_config, tracks);
     if (!config.camera_video_publish.empty())
@@ -450,7 +455,7 @@ std::optional<std::array<std::uint8_t, 12>> CaptureStamp(
   const auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(
                          captured - sample.received)
                          .count();
-  if (!sample.epoch || delta < 0 || delta > 15000 || view < 0 || view > 2) return std::nullopt;
+  if (!sample.epoch || delta < 0 || delta > 15000 || view < 0 || view > 3) return std::nullopt;
   // Sampling at HTTP receipt yields a lower bound. Allow 1000 ppm oscillator
   // drift.
   const auto stamp = sample.elapsed_ms + delta - (delta / 1000 + 1);
@@ -563,11 +568,13 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
   signal(SIGTERM, Stop);
   signal(SIGINT, Stop);
   const bool encoded = config.camera_source == "h264_annexb";
+  const bool multi_camera = config.camera_layout != "single";
   const bool three = config.camera_layout == "three";
-  const bool stamp_camera = encoded && three && !config.camera_capture_config.empty();
+  const bool four = config.camera_layout == "four";
+  const bool stamp_camera = encoded && multi_camera &&
+                            !config.camera_capture_config.empty();
   if (!config.media_enabled ||
-      (!encoded && config.camera_source != "simulation") ||
-      (config.camera_layout != "single" && !three))
+      (!encoded && config.camera_source != "simulation"))
     throw std::runtime_error("media is not explicitly enabled");
   Update update;
   update.vehicle_id = config.vehicle_id;
@@ -606,9 +613,13 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
     const std::vector<std::string> names =
         !publish_video
             ? std::vector<std::string>{}
-            : (three ? std::vector<std::string>{"camera-left", "camera-center",
-                                                "camera-right"}
-                     : std::vector<std::string>{config.camera_track});
+            : (four ? std::vector<std::string>{"camera-left", "camera-center",
+                                               "camera-right",
+                                               "camera-rear-center"}
+                     : (three ? std::vector<std::string>{"camera-left",
+                                                        "camera-center",
+                                                        "camera-right"}
+                     : std::vector<std::string>{config.camera_track}));
     std::vector<std::vector<std::uint8_t>> patterns;
     std::map<std::string, std::uint64_t> corridor_sequence;
     std::string corridor_stream;
@@ -663,7 +674,7 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
         options.frame_metadata_features->user_timestamp = true;
         participant->publishTrack(track, options);
         patterns.push_back(
-            StripePattern(three ? static_cast<int>(patterns.size()) : -1));
+            StripePattern(multi_camera ? static_cast<int>(patterns.size()) : -1));
       }
       if (!track) throw std::runtime_error("RTC video publication failed");
       sources.push_back(std::move(source));
@@ -684,18 +695,16 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
     std::future<BenchClockSample> clock_request;
     BenchClockSample clock_sample;
     BenchClockSample previous_clock;
-    if (publish_video && three && (!encoded || stamp_camera))
+    if (publish_video && multi_camera && (!encoded || stamp_camera))
       clock_client = std::make_unique<AuthenticatedClient>(config);
     auto next_state = vehicle_edge::SteadyTime{};
     auto next_control = vehicle_edge::SteadyTime{};
-    std::array<bool, vehicle_edge::kMaxCameraStreams> waiting_keyframe{
-        true, true, true};
-    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> last_pts{0, 0, 0};
-    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> base_pts{0, 0, 0};
-    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> base_time{0, 0,
-                                                                        0};
-    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> last_output_time{
-        0, 0, 0};
+    std::array<bool, vehicle_edge::kMaxCameraStreams> waiting_keyframe{};
+    waiting_keyframe.fill(true);
+    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> last_pts{};
+    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> base_pts{};
+    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> base_time{};
+    std::array<std::int64_t, vehicle_edge::kMaxCameraStreams> last_output_time{};
     std::string last_control_feedback;
     vehicle_edge::VideoFeedback feedback;
     feedback.keyframe_requested = publish_video && encoded;
@@ -874,10 +883,12 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
           input_frame.data = std::move(frame->data);
           if (encoded_sources[cam]->captureFrame(input_frame)) {
             if (TraceReporter::Active()) {
-              const char* camera = !three     ? "front"
-                                   : cam == 0 ? "left"
-                                   : cam == 1 ? "center"
-                                              : "right";
+              const char *camera = !multi_camera
+                                       ? "front"
+                                       : cam == 0   ? "left"
+                                       : cam == 1   ? "center"
+                                       : cam == 2   ? "right"
+                                       : "rear-center";
               TraceReporter::Frame(config.vehicle_id, "frame.published", camera,
                                    frame->capture_time_us,
                                    frame->capture_monotonic_us);
@@ -894,7 +905,8 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
           Drain(&update);
           if (!Authorized(update)) break;
           SimulationFrame(config.vehicle_id, sources[view].get(), sequence,
-                          three ? static_cast<int>(view) : -1, patterns[view],
+                          multi_camera ? static_cast<int>(view) : -1,
+                          patterns[view],
                           clock_sample);
         }
         if (next_frame == vehicle_edge::SteadyTime{}) next_frame = now;

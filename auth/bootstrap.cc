@@ -944,7 +944,7 @@ Json::Value DefaultRuntimeConfiguration(const std::string& credentials_file,
   runtime["media_worker_path"] = bootstrap_config["media_worker_path"];
   runtime["camera_source"] = "h264_annexb";
   runtime["camera_track"] = "camera0";
-  runtime["camera_layout"] = "three";
+  runtime["camera_layout"] = "four";
   runtime["camera_capture_config"] = "/etc/teleop/cameras.json";
   runtime["control_mode"] = "cyber";
   runtime["control_channel"] = "/apollo/teleop/control";
@@ -970,7 +970,8 @@ Json::Value DefaultCameraCaptureConfiguration() {
   const DefaultCamera cameras[] = {
       {"camera-left", "/dev/video0", 960, 540},
       {"camera-center", "/dev/video1", 1280, 720},
-      {"camera-right", "/dev/video2", 960, 540}};
+      {"camera-right", "/dev/video2", 960, 540},
+      {"camera-rear-center", "/dev/video3", 1280, 720}};
   for (const auto& camera_mapping : cameras) {
     Json::Value camera(Json::objectValue);
     camera["track"] = camera_mapping.track;

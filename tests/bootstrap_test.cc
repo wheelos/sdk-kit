@@ -1092,7 +1092,7 @@ void RuntimeMediaDefaults() {
   const auto defaults =
       e::DefaultRuntimeConfiguration(credentials, local_config);
   Require(defaults["media_enabled"].asBool() &&
-              defaults["camera_layout"] == "three" &&
+              defaults["camera_layout"] == "four" &&
               defaults["camera_source"] == "h264_annexb" &&
               defaults["control_mode"] == "cyber" &&
               defaults["system_status_channel"] ==
@@ -1279,10 +1279,15 @@ void CameraConfigurationPreparation() {
       {"track": "camera-right", "device": "/dev/video2",
        "width": 1920, "height": 1080, "fps": 20,
        "output_width": 960, "output_height": 540,
+       "bitrate_bps": 500000, "keyframe_interval": 20},
+      {"track": "camera-rear-center", "device": "/dev/video3",
+       "width": 1920, "height": 1080, "fps": 20,
+       "output_width": 1280, "output_height": 720,
        "bitrate_bps": 500000, "keyframe_interval": 20}
     ]
   })");
-  Require(e::DefaultCameraCaptureConfiguration() == expected,
+  const auto actual = e::DefaultCameraCaptureConfiguration();
+  Require(actual.toStyledString() == expected.toStyledString(),
           "camera defaults differ from the deployment profile");
   const auto credentials = f.CredentialReference();
   const auto config = e::ParseBootstrapConfig(f.config);

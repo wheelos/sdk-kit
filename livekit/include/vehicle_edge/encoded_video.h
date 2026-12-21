@@ -30,7 +30,7 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 
 constexpr std::size_t kMaxEncodedBytes = 512 * 1024;
 constexpr auto kMaxEncodedAge = std::chrono::milliseconds(250);
-constexpr std::uint32_t kMaxCameraStreams = 3;
+constexpr std::uint32_t kMaxCameraStreams = 4;
 
 struct EncodedFrame {
   std::vector<std::uint8_t> data;

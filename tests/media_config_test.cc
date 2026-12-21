@@ -100,9 +100,8 @@ void CameraPublicationSettings() {
           "custom camera publication settings ignored");
   const auto omitted = vehicle_edge::ParseCameraVideoPublishConfig(
       Json::Value(Json::objectValue));
-  Require(omitted.width == defaults.width && omitted.height == defaults.height &&
-              omitted.fps == defaults.fps &&
-              omitted.bitrate_bps == defaults.bitrate_bps,
+  Require(omitted.width == 1280 && omitted.height == 720 && omitted.fps == 30 &&
+              omitted.bitrate_bps == 500000,
           "omitted fields differ from capture defaults");
   for (const auto* name : {"width", "height", "output_width", "output_height",
                            "fps", "bitrate_bps"}) {
@@ -177,7 +176,7 @@ void LoadCameraPublicationSettings() {
   }
   directory.Write("cameras.json", camera);
   const auto loaded = load();
-  Require(loaded.media_enabled && loaded.camera_layout == "three" &&
+  Require(loaded.media_enabled && loaded.camera_layout == "four" &&
               loaded.control_mode == "cyber" &&
               loaded.camera_source == "h264_annexb" &&
               loaded.livekit_url == "wss://gateway.example.com",
@@ -187,6 +186,8 @@ void LoadCameraPublicationSettings() {
               loaded.video_publish->bitrate_bps == 1200000 &&
               loaded.video_publish->fps == 24,
           "worker did not load its configured camera file");
+  Require(load().camera_layout == "four",
+          "worker rejected the default four-camera layout");
   for (auto& stream : camera["cameras"]) stream["fps"] = 0;
   directory.Write("cameras.json", camera);
   Reject(load);

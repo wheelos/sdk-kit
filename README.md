@@ -170,12 +170,12 @@ are created by the Apollo runtime on startup, not by enrollment. Persist the
 data directory outside the container writable layer if containers are replaced.
 The wrapper also calls `vehicle_bootstrap --prepare-camera-config --gateway-url
 HTTPS_URL --runtime-user USER`. `DefaultCameraCaptureConfiguration` supplies
-three ordered camera entries (`camera-left`, `camera-center`, `camera-right`,
-mapped to `/dev/video0`, `/dev/video1`, `/dev/video2`), each at 1920x1080
+four ordered camera entries (`camera-left`, `camera-center`, `camera-right`,
+`camera-rear-center`, mapped to `/dev/video0` through `/dev/video3`), each at 1920x1080
 capture at 20 fps, with 500000 bps and keyframe interval 20 per track. The
 left/right outputs are 960x540; the center output is 1280x720. The generated
 file contains only the `cameras` array. Capture/output dimensions, frame rate,
-bitrate and keyframe interval can be set independently per entry. The command
+bitrate and keyframe interval can be set independently per entry.
 creates a missing
 protected camera JSON as root-owned runtime-group `0640` in root-managed mode
 (`0600` for fully non-root mode), preserves existing contents and custom paths, and
