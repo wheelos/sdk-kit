@@ -1,0 +1,44 @@
+--- a/livekit/src/rtc_engine/peer_transport.rs
++++ b/livekit/src/rtc_engine/peer_transport.rs
+@@ -28,4 +28,7 @@
+
+ use super::EngineResult;
++
++#[path = "four_camera.rs"]
++mod four_camera;
+
+ pub type OnOfferCreated = Box<dyn FnMut(SessionDescription) + Send + Sync>;
+@@ -313,5 +316,17 @@
+         setup_time: Option<Duration>,
+     ) -> Option<u32> {
+-        let target_bps = target_bps?;
++        Self::compute_start_with_plan(target_bps, is_screen_share, setup_time, four_camera::plan())
++    }
++
++    fn compute_start_with_plan(
++        target_bps: Option<u64>,
++        is_screen_share: bool,
++        setup_time: Option<Duration>,
++        planned_bps: u64,
++    ) -> Option<u32> {
++        // Only the connection's initial hint changes. Encoding limits stay per track.
++        let (target_bps, cap) = four_camera::startup(
++            target_bps?, is_screen_share, planned_bps, Self::MAX_START_BITRATE_KBPS,
++        );
+         let target_kbps = (target_bps / 1000) as u32;
+
+@@ -321,11 +336,11 @@
+
+         let cap_kbps = match setup_time {
+-            None => Self::MAX_START_BITRATE_KBPS,
++            None => cap,
+             Some(setup) => {
+                 let fast = Self::SETUP_TIME_FOR_MAX_BITRATE.as_secs_f64();
+                 let slow = Self::SETUP_TIME_FOR_MIN_BITRATE.as_secs_f64();
+                 let ramp = ((setup.as_secs_f64() - fast) / (slow - fast)).clamp(0.0, 1.0);
+-                let range = (Self::MAX_START_BITRATE_KBPS - Self::MIN_TARGET_BITRATE_KBPS) as f64;
+-                (Self::MAX_START_BITRATE_KBPS as f64 - ramp * range).round() as u32
++                let range = (cap - Self::MIN_TARGET_BITRATE_KBPS) as f64;
++                (cap as f64 - ramp * range).round() as u32
+             }
+         };

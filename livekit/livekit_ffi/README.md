@@ -27,6 +27,23 @@
 
 ---
 
+### 四路 H.264 启动码率
+
+Linux AArch64 默认使用仓库内的 `linux-aarch64/liblivekit_ffi.so`。
+`livekit_cpp.bzl` 从 1.13.0 平台包复用 C++ 头文件和 `liblivekit.so`，
+`livekit/BUILD.bazel` 为 worker 和部署文件组选择同一份四路 FFI。
+ARM64 worker 在链接时要求存在四路接口。Linux x86_64 沿用发布包的两份动态库。
+
+每个 worker 进程只管理一个房间，连接前通过
+`wheelos_set_four_camera_bitrates_v1` 一次登记四路完整配置，避免首个 offer 受发布顺序影响。
+
+首个含本地视频且具备有效目标的 offer 只写一次 `x-google-start-bitrate`。
+取四路总码率的 90% 和建连耗时上限中的较小值，单位为十进制 kbps。
+建连不超过 1.5 秒或时间未知时，上限为 2000。1.5 到 3.5 秒间线性降至 300，
+之后保持 300。总目标低于 300 kbps 时沿用上游跳过提示的行为。
+此值仅用于连接启动，不设置最低发送码率。单路、三路、模拟视频、屏幕共享
+及后续每路拥塞反馈维持原策略。
+
 ## 2. 编译生成补丁版 `liblivekit_ffi.so` 的完整步骤
 
 ### 2.1 环境依赖
@@ -35,11 +52,13 @@
 - `cmake >= 3.20`、`patch`、`tar`、`protobuf-compiler` (`protoc`)、`clang`/`llvm-dev`
 
 ### 2.2 一键复现编译命令
-直接调用本目录下的 `LiveKitFFIPatch.cmake` 脚本即可自动下载固定 commit 的源码、校验 SHA256、打补丁并编译出当前主机架构的 `liblivekit_ffi.so`。分别在 x86_64 和 AArch64 原生环境构建，将匹配架构的 SDK 归档发布到 WheelOS 下载服务；不要把 `.so` 放入 BCR 仓库。
+日常编译无需重建 FFI。更新补丁时，在目标架构上使用本目录的
+`LiveKitFFIPatch.cmake` 构建新库。构建需要 Rust 1.97.1 和项目锁定版本的 WebRTC。
+在 Apollo 工作区根目录运行以下命令。
 
 ```bash
 WORK_DIR=/tmp/livekit-ffi-build
-SCRIPT_DIR=/home/wfh/01code/apollo-base/data/sdk-kit/livekit/livekit_ffi
+SCRIPT_DIR="$PWD/data/sdk-kit/livekit/livekit_ffi"
 
 cmake \
   -DEDGE_FFI_WORK="${WORK_DIR}" \
@@ -58,10 +77,36 @@ cmake \
    - 校验 SHA256：`56ab5173ba657ec84037a69679dfa8f1d7ec275913669ac5f5c5ddb878ba375a`
 3. 下载子模块 `libyuv`（`917276084a49be726c90292ff0a6b0a3d571a6af`）
    - 校验 SHA256：`eaf0d447eb2ce4a5eab6e4a9af53a81f551bd36bca06e9441e28e6cb54b28e8d`
-4. 应用 `livekit-data-sender.patch` 并拷入 `livekit/src/room/data_sender.rs`。
+4. 应用身份和四路启动补丁，复制 `data_sender.rs` 与 `four_camera.rs`。
 5. 执行 `cargo build --locked --release -p livekit-ffi` 产出 `${WORK_DIR}/liblivekit_ffi.so`。
 
 ---
+
+### 2.3 验证和使用
+
+当前 ARM64 预编译库的 SHA256 为
+`55b1bd5b27fe51e82d1589eea1df9e07273c4297ee65a975e0f44dcd1a1e5a99`。
+对应源码包含身份补丁、`livekit-camera-start.patch` 和 `four_camera.rs`。
+重建后可在打过补丁的 Rust 工作目录中运行
+`cargo test --locked -p livekit --lib four_camera`。确认目标架构和导出符号后，
+将新库更新到 `linux-aarch64/liblivekit_ffi.so`，同步校验值与第三方许可说明。
+更新时保留对应的 Rust 源文件、补丁和预编译库。
+
+在 Apollo 容器内使用原有开发命令构建并检查实际库路径。
+
+```bash
+cd /apollo
+bash apollo.sh build_opt_gpu --config=dev modules/teleop
+worker=/apollo/bazel-bin/external/wheelos_sdk_kit~/livekit/vehicle_media_worker
+ffi=$(ldd "$worker" | awk '$1=="liblivekit_ffi.so" {print $3}')
+readlink -f "$ffi"
+nm -D "$ffi" | grep ' T wheelos_set_four_camera_bitrates_v1$'
+"$worker" --sdk-smoke
+```
+
+部署时使用 `@sdk_kit//livekit:runtime_files` 中的 worker、C++ 库和 FFI。
+若通过 `LD_LIBRARY_PATH` 指向其他版本的 FFI，需核对实际加载路径。
+初始提示会在新的视频连接中生效。
 
 ## 3. BCR 平台选择与修订文件
 

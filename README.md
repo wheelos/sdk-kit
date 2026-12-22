@@ -12,7 +12,8 @@ data/sdk-kit/
 ├── livekit/        # [SDK 2] LiveKit WebRTC Media & Control Transport SDK (@livekit_sdk)
 │   ├── include/vehicle_edge/{encoded_video.h,media_backend.h}
 │   ├── {encoded_video.cc,media_backend.cc,media_worker.cc}
-│   └── livekit_ffi/{livekit-data-sender.patch,livekit_sender.rs,LiveKitSDK.cmake,LiveKitFFIPatch.cmake}
+│   ├── livekit_cpp.bzl
+│   └── livekit_ffi/    # FFI sources, patches and Linux AArch64 prebuilt
 └── tests/          # Standalone SDK unit tests
     └── {auth_diagnostics_test.cc,bootstrap_test.cc,encoded_video_test.cc,media_config_test.cc}
 ```
@@ -213,6 +214,20 @@ avoids implicit resolution-based limits. The worker publishes pre-encoded
 H.264 with simulcast disabled. Actual encoded and received rates can vary.
 The four default video ceilings total 5.9 Mbps before transport overhead
 and retransmissions. Existing installations keep their configured limits.
+
+Linux AArch64 builds use the [four-camera FFI extension](livekit/livekit_ffi/README.md)
+from this repository automatically. The worker registers all four H.264
+ceilings before joining the room. The first video offer uses 90% of their
+sum, capped at 2 Mbps for setup times up to 1.5 s. The cap falls linearly
+to 300 kbps at 3.5 s. This is a one-time hint for the shared WebRTC
+connection. Each track retains its own limit and congestion feedback.
+Linux x86_64 builds continue to use the published SDK's startup behavior.
+
+For Apollo development builds, run
+`bash apollo.sh build_opt_gpu --config=dev modules/teleop`.
+Deploy the worker together with both libraries from
+`@sdk_kit//livekit:runtime_files`. The ARM64 worker requires the matching
+FFI at link time and at startup.
 
 After editing the camera file, restart the capture runtime and worker at a
 safe maintenance point. Check stderr for `[teleop_video_publish]` with the

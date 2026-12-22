@@ -1,4 +1,5 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import", "cc_library")
+load(":livekit_cpp.bzl", "livekit_cpp")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -25,9 +26,50 @@ cc_library(
     ],
 )
 
+# Reuse the pinned C++ API, but link and ship exactly one FFI on Jetson.
+_FOUR_CAMERA_FFI = "livekit_ffi/linux-aarch64/liblivekit_ffi.so"
+
+config_setting(
+    name = "linux_aarch64",
+    constraint_values = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+)
+
+livekit_cpp(
+    name = "livekit_cpp",
+    runtime_libs = "@livekit_sdk//:runtime_libs",
+    sdk = "@livekit_sdk//:livekit_sdk",
+    visibility = ["//visibility:private"],
+)
+
+cc_import(
+    name = "cpp_shared",
+    shared_library = ":livekit_cpp",
+    visibility = ["//visibility:private"],
+)
+
+cc_import(
+    name = "four_camera_ffi",
+    shared_library = _FOUR_CAMERA_FFI,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    visibility = ["//visibility:private"],
+)
+
+cc_library(
+    name = "media_sdk",
+    visibility = ["//visibility:private"],
+    deps = select({
+        ":linux_aarch64": [":livekit_cpp", ":cpp_shared", ":four_camera_ffi"],
+        "//conditions:default": ["@livekit_sdk//:livekit_sdk"],
+    }),
+)
+
 cc_library(
     name = "worker_runtime",
     srcs = ["media_backend.cc"],
+    local_defines = select({
+        ":linux_aarch64": ["WHEELOS_FOUR_CAMERA_FFI"],
+        "//conditions:default": [],
+    }),
     hdrs = ["include/vehicle_edge/media_backend.h"],
     includes = ["include"],
     linkopts = ["-pthread"],
@@ -39,7 +81,7 @@ cc_library(
         ":encoded_video",
         "//auth:vehicle_auth_sdk",
         "@jsoncpp//:jsoncpp",
-        "@livekit_sdk//:livekit_sdk",
+        ":media_sdk",
     ],
 )
 
@@ -51,7 +93,7 @@ cc_binary(
     ],
     deps = [
         ":worker_runtime",
-        "@livekit_sdk//:livekit_sdk",
+        ":media_sdk",
     ],
 )
 
@@ -59,6 +101,8 @@ filegroup(
     name = "runtime_files",
     srcs = [
         ":vehicle_media_worker",
-        "@livekit_sdk//:runtime_libs",
-    ],
+    ] + select({
+        ":linux_aarch64": [":livekit_cpp", _FOUR_CAMERA_FFI],
+        "//conditions:default": ["@livekit_sdk//:runtime_libs"],
+    }),
 )

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <future>
 #include <iostream>
@@ -38,6 +39,13 @@
 #include "vehicle_edge/corridor_packet.h"
 #include "vehicle_edge/encoded_video.h"
 #include "vehicle_edge/trace_reporter.h"
+
+#ifdef WHEELOS_FOUR_CAMERA_FFI
+// Require the extension at link time on platforms shipping the patched FFI.
+extern "C" void wheelos_set_four_camera_bitrates_v1(
+    std::uint32_t left, std::uint32_t center, std::uint32_t right,
+    std::uint32_t rear);
+#endif
 
 namespace vehicle_edge {
 namespace {
@@ -588,6 +596,15 @@ int vehicle_edge::RunMediaBackend(const MediaWorkerConfig &config) {
   }
   Drain(&update);
   if (!Authorized(update)) return 0;
+#ifdef WHEELOS_FOUR_CAMERA_FFI
+  // One room per worker. Plan all four tracks before even the first offer.
+  const auto &cameras = config.camera_video_publish;
+  if (encoded && four && cameras.size() == 4) {
+    wheelos_set_four_camera_bitrates_v1(
+        cameras[0].bitrate_bps, cameras[1].bitrate_bps,
+        cameras[2].bitrate_bps, cameras[3].bitrate_bps);
+  }
+#endif
   // SDK diagnostics are suppressed: upstream transport errors may contain URLs.
   SDKLifetime sdk;
   vehicle_edge::TraceReporter trace(config, "sdk");

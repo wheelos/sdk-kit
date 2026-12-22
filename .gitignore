@@ -19,6 +19,7 @@
 
 # Compiled Dynamic libraries
 *.so
+!/livekit/livekit_ffi/linux-aarch64/liblivekit_ffi.so
 *.dylib
 *.dll
 *.so.*
