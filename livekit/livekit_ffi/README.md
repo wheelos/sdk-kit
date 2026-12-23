@@ -29,10 +29,10 @@
 
 ### 四路 H.264 启动码率
 
-Linux AArch64 默认使用仓库内的 `linux-aarch64/liblivekit_ffi.so`。
-`livekit_cpp.bzl` 从 1.13.0 平台包复用 C++ 头文件和 `liblivekit.so`，
-`livekit/BUILD.bazel` 为 worker 和部署文件组选择同一份四路 FFI。
-ARM64 worker 在链接时要求存在四路接口。Linux x86_64 沿用发布包的两份动态库。
+Linux AArch64 使用 `linux-aarch64/` 中配套的 `liblivekit.so` 和 `liblivekit_ffi.so`。
+`livekit_cpp.bzl` 只从 1.13.0 平台包传递编译头文件。
+`livekit/BUILD.bazel` 为 worker 链接和 `runtime_files` 部署选择同一组库。
+ARM64 worker 在链接时要求存在四路接口。Linux x86_64 继续使用平台包的两份动态库。
 
 每个 worker 进程只管理一个房间，连接前通过
 `wheelos_set_four_camera_bitrates_v1` 一次登记四路完整配置，避免首个 offer 受发布顺序影响。
@@ -44,17 +44,70 @@ ARM64 worker 在链接时要求存在四路接口。Linux x86_64 沿用发布包
 此值仅用于连接启动，不设置最低发送码率。单路、三路、模拟视频、屏幕共享
 及后续每路拥塞反馈维持原策略。
 
-## 2. 编译生成补丁版 `liblivekit_ffi.so` 的完整步骤
+## 2. ARM64 兼容性与验证
 
-### 2.1 环境依赖
-- Ubuntu 22.04 x86_64 或 AArch64 原生构建环境
-- Rust 工具链（`cargo` / `rustc`）
-- `cmake >= 3.20`、`patch`、`tar`、`protobuf-compiler` (`protoc`)、`clang`/`llvm-dev`
+### 2.1 在目标容器内编译与检查
 
-### 2.2 一键复现编译命令
-日常编译无需重建 FFI。更新补丁时，在目标架构上使用本目录的
-`LiveKitFFIPatch.cmake` 构建新库。构建需要 Rust 1.97.1 和项目锁定版本的 WebRTC。
-在 Apollo 工作区根目录运行以下命令。
+在 Apollo 工作区使用包含本次改动的 `data/sdk-kit`。开发构建通过
+`--config=dev` 选择这个本地仓库。日常编译不需要 Rust，也不用调整系统 glibc。
+
+```bash
+cd /apollo
+bash apollo.sh build_opt_gpu --config=dev modules/teleop
+bash data/sdk-kit/livekit/livekit_ffi/verify_compat.sh \
+  bazel-bin/external/wheelos_sdk_kit~/livekit/vehicle_media_worker
+```
+
+脚本校验 [SHA256SUMS](linux-aarch64/SHA256SUMS)、ELF 架构、符号版本、
+动态依赖以及四路接口。传入 worker 后还会检查 `ldd -r` 解析到的两份库是否与
+仓库文件一致，并运行 `--sdk-smoke`。该测试在本地初始化房间和视频源，不连接服务器。
+如果加载了旧库，检查 `LD_LIBRARY_PATH` 和部署目录。
+
+### 2.2 兼容范围
+
+旧 FFI 需要 `GLIBC_2.35`，旧 C++ 库还需要 `GLIBC_2.34`、
+`GLIBCXX_3.4.30` 和 OpenSSL 3。仅替换其中一份仍会在 Ubuntu 20.04 失败。
+下表列出仓库内两份库引用的最高符号版本。
+
+| AArch64 动态库 | GLIBC | GLIBCXX | CXXABI |
+| --- | --- | --- | --- |
+| `liblivekit.so` | 2.29 | 3.4.26 | 1.3.11 |
+| `liblivekit_ffi.so` | 2.30 | 无直接依赖 | 无直接依赖 |
+
+两份库共用 Ubuntu 20.04 的 ABI 基线。C++ 层依赖系统提供的
+`libcurl.so.4`（`CURL_OPENSSL_4`），由系统 libcurl 加载相应的 OpenSSL。
+应用自身及其他依赖仍需在目标系统上构建。请将 `@sdk_kit//livekit:runtime_files`
+中的 worker 和两份库一起部署，避免把 22.04 编译的 worker 直接复制到 20.04。
+
+### 2.3 维护者重建两份库
+
+当前产物在 AArch64 上用 Ubuntu 20.04 sysroot（glibc 2.31-0ubuntu9.18、
+GCC 9.4）构建。C++ SDK 使用提交 `e7d33fd86201b288b43d7002516d52ab9b0d3641`，
+重新编译同版本的 Protobuf、UniFFI 生成代码和 C++ 依赖。Rust 1.97.1 复用
+对应锁定版本的 Cargo 依赖和 WebRTC `webrtc-a545de4` 静态库，
+重编带补丁的 livekit 和 livekit-ffi，并用 LLD 对上述 sysroot 链接。
+两份成品库均经过 2.31 用户态和 2.35 开发容器的 worker 初始化检查。
+
+从源码完整重建可在独立的 Ubuntu 20.04 ARM64 环境使用以下维护脚本。
+准备好 GCC/G++ 9、CMake 3.24 或更高版本、Ninja、Rust 1.97.1、Clang 21、
+LLD（`ld.lld`）、libclang、pkg-config、GLib/GIO、libcurl OpenSSL、
+OpenSSL 和 zlib 开发包，以及 curl、patch、tar。需要访问上游源码和依赖。
+工具名不同可设置 `LIVEKIT_CLANG` 和 `LIVEKIT_CLANGXX`。
+
+```bash
+cd /apollo/data/sdk-kit
+bash livekit/livekit_ffi/build_compat.sh /tmp
+```
+
+脚本校验 SDK 源码，应用两项补丁，再由 CMake 调用 Cargo、生成绑定和构建两份库。
+输出在独立的临时目录，不覆盖仓库。更新时同步两份库、校验文件和
+[第三方许可说明](linux-aarch64/CPP_NOTICES.md)。在两种系统上分别执行 2.1 的检查，
+并复测四路视频、弱网降级与控制端身份识别。重建时间和工具链不同会改变文件哈希。
+
+### 2.4 单独开发 Rust FFI
+
+以下命令仅用于调试 Rust 补丁。直接在 Ubuntu 22.04 链接的产物可能引用更高的
+glibc 版本。发布前请按 2.3 配套重建并检查。在 Apollo 根目录执行以下命令。
 
 ```bash
 WORK_DIR=/tmp/livekit-ffi-build
@@ -80,33 +133,8 @@ cmake \
 4. 应用身份和四路启动补丁，复制 `data_sender.rs` 与 `four_camera.rs`。
 5. 执行 `cargo build --locked --release -p livekit-ffi` 产出 `${WORK_DIR}/liblivekit_ffi.so`。
 
----
-
-### 2.3 验证和使用
-
-当前 ARM64 预编译库的 SHA256 为
-`55b1bd5b27fe51e82d1589eea1df9e07273c4297ee65a975e0f44dcd1a1e5a99`。
-对应源码包含身份补丁、`livekit-camera-start.patch` 和 `four_camera.rs`。
-重建后可在打过补丁的 Rust 工作目录中运行
-`cargo test --locked -p livekit --lib four_camera`。确认目标架构和导出符号后，
-将新库更新到 `linux-aarch64/liblivekit_ffi.so`，同步校验值与第三方许可说明。
-更新时保留对应的 Rust 源文件、补丁和预编译库。
-
-在 Apollo 容器内使用原有开发命令构建并检查实际库路径。
-
-```bash
-cd /apollo
-bash apollo.sh build_opt_gpu --config=dev modules/teleop
-worker=/apollo/bazel-bin/external/wheelos_sdk_kit~/livekit/vehicle_media_worker
-ffi=$(ldd "$worker" | awk '$1=="liblivekit_ffi.so" {print $3}')
-readlink -f "$ffi"
-nm -D "$ffi" | grep ' T wheelos_set_four_camera_bitrates_v1$'
-"$worker" --sdk-smoke
-```
-
-部署时使用 `@sdk_kit//livekit:runtime_files` 中的 worker、C++ 库和 FFI。
-若通过 `LD_LIBRARY_PATH` 指向其他版本的 FFI，需核对实际加载路径。
-初始提示会在新的视频连接中生效。
+在打过补丁的 Rust 工作目录中运行 `cargo test --locked -p livekit --lib four_camera`
+可检查启动码率逻辑。
 
 ## 3. BCR 平台选择与修订文件
 

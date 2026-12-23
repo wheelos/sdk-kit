@@ -86,6 +86,10 @@ submodule(libyuv
   1fbd0d6d4ab1b212a8a05f94165f86ab5eaaf0aaa77d64f5e1b561835091d6bf
   "${source}/yuv-sys/libyuv" 0
   eaf0d447eb2ce4a5eab6e4a9af53a81f551bd36bca06e9441e28e6cb54b28e8d)
+# The C++ SDK can drive Cargo and UniFFI generation from this same source.
+if(EDGE_FFI_PREPARE_ONLY)
+  return()
+endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=MAKEFLAGS
   "CARGO_TARGET_DIR=${EDGE_FFI_WORK}/target"
   "${EDGE_CARGO}" build --quiet --locked --release -p livekit-ffi

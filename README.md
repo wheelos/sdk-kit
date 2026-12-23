@@ -13,7 +13,7 @@ data/sdk-kit/
 │   ├── include/vehicle_edge/{encoded_video.h,media_backend.h}
 │   ├── {encoded_video.cc,media_backend.cc,media_worker.cc}
 │   ├── livekit_cpp.bzl
-│   └── livekit_ffi/    # FFI sources, patches and Linux AArch64 prebuilt
+│   └── livekit_ffi/    # FFI patches and Linux AArch64 C++ and Rust libraries
 └── tests/          # Standalone SDK unit tests
     └── {auth_diagnostics_test.cc,bootstrap_test.cc,encoded_video_test.cc,media_config_test.cc}
 ```
@@ -226,8 +226,17 @@ Linux x86_64 builds continue to use the published SDK's startup behavior.
 For Apollo development builds, run
 `bash apollo.sh build_opt_gpu --config=dev modules/teleop`.
 Deploy the worker together with both libraries from
-`@sdk_kit//livekit:runtime_files`. The ARM64 worker requires the matching
-FFI at link time and at startup.
+`@sdk_kit//livekit:runtime_files`. Linux AArch64 uses the 1.13.0 platform headers
+and the two shared libraries in `livekit/livekit_ffi/linux-aarch64`. These
+target Ubuntu 20.04 (glibc 2.31) and also run on Ubuntu 22.04. Build the
+worker on the target distribution. To check the library versions, paths,
+checksums and SDK initialization after a local Apollo build, run
+
+```bash
+cd /apollo
+bash data/sdk-kit/livekit/livekit_ffi/verify_compat.sh \
+  bazel-bin/external/wheelos_sdk_kit~/livekit/vehicle_media_worker
+```
 
 After editing the camera file, restart the capture runtime and worker at a
 safe maintenance point. Check stderr for `[teleop_video_publish]` with the

@@ -26,7 +26,8 @@ cc_library(
     ],
 )
 
-# Reuse the pinned C++ API, but link and ship exactly one FFI on Jetson.
+# Reuse the pinned headers. Both ARM64 shared objects target glibc 2.31.
+_ARM64_CPP = "livekit_ffi/linux-aarch64/liblivekit.so"
 _FOUR_CAMERA_FFI = "livekit_ffi/linux-aarch64/liblivekit_ffi.so"
 
 config_setting(
@@ -36,14 +37,14 @@ config_setting(
 
 livekit_cpp(
     name = "livekit_cpp",
-    runtime_libs = "@livekit_sdk//:runtime_libs",
     sdk = "@livekit_sdk//:livekit_sdk",
     visibility = ["//visibility:private"],
 )
 
 cc_import(
     name = "cpp_shared",
-    shared_library = ":livekit_cpp",
+    shared_library = _ARM64_CPP,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
     visibility = ["//visibility:private"],
 )
 
@@ -102,7 +103,7 @@ filegroup(
     srcs = [
         ":vehicle_media_worker",
     ] + select({
-        ":linux_aarch64": [":livekit_cpp", _FOUR_CAMERA_FFI],
+        ":linux_aarch64": [_ARM64_CPP, _FOUR_CAMERA_FFI],
         "//conditions:default": ["@livekit_sdk//:runtime_libs"],
     }),
 )
